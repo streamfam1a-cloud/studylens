@@ -25,7 +25,7 @@ export async function POST(request: Request) {
   try {
     const solution = await callStudyAi({ prompt: "", imageData, questionType: "auto", choices: [] });
     const answer = solution.answer.trim();
-    const found = answer.length > 0 && solution.confidence >= 15;
+    const found = answer.length > 0 && !answer.startsWith("The model did not return");
     return NextResponse.json({
       found,
       answer: found ? answer : "",

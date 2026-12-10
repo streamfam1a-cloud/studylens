@@ -71,6 +71,11 @@ export default function Scanner() {
     setPhase(p);
   };
 
+  const flash = (message: string) => {
+    setNotice(message);
+    window.setTimeout(() => setNotice((current) => (current === message ? "" : current)), 4500);
+  };
+
   useEffect(() => {
     if ("serviceWorker" in navigator && process.env.NODE_ENV === "production") {
       navigator.serviceWorker.register("/sw.js").catch(() => undefined);
@@ -109,17 +114,19 @@ export default function Scanner() {
         message?: string;
       };
       if (json.error === "no_key") {
-        setNotice("AI key not connected yet.");
+        flash("AI key not connected yet.");
       } else if (json.error) {
-        setNotice("Couldn't read that. Try again.");
+        flash(json.message ? `AI error: ${json.message}` : "Couldn't read that. Try again.");
       } else if (json.found && json.answer) {
         setNotice("");
         setAnswer(json.answer);
         setSteps(json.steps ?? []);
         setShowSteps(false);
+      } else {
+        flash("No question found. Fill the frame with it and hold steady.");
       }
     } catch {
-      setNotice("No connection.");
+      flash("No connection.");
     } finally {
       busyRef.current = false;
       setPhaseBoth("scanning");

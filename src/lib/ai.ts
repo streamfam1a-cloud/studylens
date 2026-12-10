@@ -161,7 +161,8 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
     ? (json.detectedType as ResolvedQuestionType)
     : "short-answer";
   const confidenceValue = Number(json.confidence);
-  const confidence = Number.isFinite(confidenceValue) ? Math.max(1, Math.min(99, Math.round(confidenceValue))) : 82;
+  const scaled = confidenceValue > 0 && confidenceValue <= 1 ? confidenceValue * 100 : confidenceValue;
+  const confidence = Number.isFinite(scaled) ? Math.max(1, Math.min(99, Math.round(scaled))) : 82;
 
   return {
     answer: asString(json.answer, "The model did not return a final answer."),
