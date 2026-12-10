@@ -1,5 +1,5 @@
 /* StudyLens PWA service worker */
-const CACHE_VERSION = "studylens-v1";
+const CACHE_VERSION = "studylens-v2";
 const CORE_ASSETS = [
   "/",
   "/manifest.webmanifest",

@@ -1,7 +1,7 @@
-import StudyApp from "@/components/study-app";
+import Scanner from "@/components/scanner";
 
 export const dynamic = "force-dynamic";
 
 export default function HomePage() {
-  return <StudyApp />;
+  return <Scanner />;
 }

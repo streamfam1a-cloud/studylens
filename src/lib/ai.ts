@@ -95,6 +95,8 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
     "For multiple choice, name the matching option letter and text. For worked problems, show clear steps and final answer.",
     "For short answers, give a direct answer and a brief explanation. For connect/plot questions, infer or list ordered coordinates when visible.",
     "If an image is unclear, say what is missing instead of inventing details.",
+    "If the image contains no readable question, set answer to an empty string and confidence to 0.",
+    "Keep the answer as short as possible: for multiple choice give only the letter and option text; for calculations give the final result only. Put any working in steps.",
     "Return only JSON matching this TypeScript type:",
     '{ answer: string; explanation: string; steps: string[]; detectedType: "multiple-choice"|"short-answer"|"worked"|"drawing"; choices: string[]; diagramPoints: {x:number;y:number;label?:string}[]; confidence:number; warnings:string[]; sources:{title:string;url:string;publisher?:string}[] }',
   ].join("\n");
