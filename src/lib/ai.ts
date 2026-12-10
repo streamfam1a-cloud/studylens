@@ -1,0 +1,176 @@
+import type {
+  DiagramPoint,
+  QuestionTypeId,
+  ResolvedQuestionType,
+  StudySolution,
+  StudySource,
+} from "./study-types";
+
+interface CallAiOptions {
+  prompt: string;
+  questionType?: QuestionTypeId;
+  choices?: string[];
+  imageData?: string | null;
+  apiKey?: string;
+  model?: string;
+}
+
+interface AiJsonShape {
+  answer?: unknown;
+  explanation?: unknown;
+  steps?: unknown;
+  detectedType?: unknown;
+  choices?: unknown;
+  diagramPoints?: unknown;
+  confidence?: unknown;
+  warnings?: unknown;
+  sources?: unknown;
+}
+
+const VALID_TYPES: ResolvedQuestionType[] = ["multiple-choice", "short-answer", "worked", "drawing"];
+
+function asString(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : typeof value === "number" ? String(value) : fallback;
+}
+
+function asStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => asString(item)).filter(Boolean);
+}
+
+function normalizePoints(value: unknown): DiagramPoint[] {
+  if (!Array.isArray(value)) return [];
+  const points: DiagramPoint[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const x = Number(record.x);
+    const y = Number(record.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const label = asString(record.label);
+    points.push(label ? { x, y, label } : { x, y });
+  }
+  return points;
+}
+
+function normalizeSources(value: unknown): StudySource[] {
+  if (!Array.isArray(value)) return [];
+  const sources: StudySource[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const title = asString(record.title);
+    const url = asString(record.url);
+    if (!title || !url) continue;
+    const publisher = asString(record.publisher);
+    sources.push(publisher ? { title, url, publisher } : { title, url });
+  }
+  return sources;
+}
+
+function extractJson(content: string): AiJsonShape {
+  const fenced = content.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const raw = fenced?.[1] ?? content;
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start === -1 || end === -1 || end <= start) throw new Error("AI returned no JSON object");
+  return JSON.parse(raw.slice(start, end + 1)) as AiJsonShape;
+}
+
+export function isAiConfigured(userKey?: string): boolean {
+  return Boolean(userKey?.trim() || process.env.OPENAI_API_KEY?.trim());
+}
+
+export async function callStudyAi(options: CallAiOptions): Promise<StudySolution> {
+  const apiKey = options.apiKey?.trim() || process.env.OPENAI_API_KEY?.trim();
+  if (!apiKey) throw new Error("No AI API key is configured.");
+
+  const baseUrl = (process.env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/$/, "");
+  const model = options.model?.trim() || process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini";
+  const hasImage = Boolean(options.imageData?.startsWith("data:image/"));
+
+  const systemPrompt = [
+    "You are StudyLens, a rigorous study coach for permitted practice, homework review, and exam preparation.",
+    "Analyze the captured question and provide a correct, concise answer plus teachable solution steps.",
+    "For multiple choice, name the matching option letter and text. For worked problems, show clear steps and final answer.",
+    "For short answers, give a direct answer and a brief explanation. For connect/plot questions, infer or list ordered coordinates when visible.",
+    "If an image is unclear, say what is missing instead of inventing details.",
+    "Return only JSON matching this TypeScript type:",
+    '{ answer: string; explanation: string; steps: string[]; detectedType: "multiple-choice"|"short-answer"|"worked"|"drawing"; choices: string[]; diagramPoints: {x:number;y:number;label?:string}[]; confidence:number; warnings:string[]; sources:{title:string;url:string;publisher?:string}[] }',
+  ].join("\n");
+
+  const choiceText = options.choices?.length ? `\nProvided choices:\n${options.choices.map((choice) => `- ${choice}`).join("\n")}` : "";
+  const typeText = options.questionType && options.questionType !== "auto" ? `\nRequested question type: ${options.questionType}` : "";
+  const userText = `Question/OCR text:\n${options.prompt || "(no text provided; inspect the image)"}${typeText}${choiceText}`;
+
+  const userContent = hasImage
+    ? [
+        { type: "text", text: userText },
+        { type: "image_url", image_url: { url: options.imageData, detail: "high" } },
+      ]
+    : userText;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 45_000);
+
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.1,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userContent },
+        ],
+      }),
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (!response.ok) {
+    const errorText = await response.text().catch(() => "");
+    let message = `AI service returned ${response.status}`;
+    try {
+      const errorJson = JSON.parse(errorText) as { error?: { message?: string } };
+      if (errorJson.error?.message) message = errorJson.error.message;
+    } catch {
+      if (errorText) message += `: ${errorText.slice(0, 180)}`;
+    }
+    throw new Error(message);
+  }
+
+  const data = (await response.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const content = data.choices?.[0]?.message?.content;
+  if (!content) throw new Error("AI service returned an empty response");
+
+  const json = extractJson(content);
+  const detectedType = VALID_TYPES.includes(json.detectedType as ResolvedQuestionType)
+    ? (json.detectedType as ResolvedQuestionType)
+    : "short-answer";
+  const confidenceValue = Number(json.confidence);
+  const confidence = Number.isFinite(confidenceValue) ? Math.max(1, Math.min(99, Math.round(confidenceValue))) : 82;
+
+  return {
+    answer: asString(json.answer, "The model did not return a final answer."),
+    explanation: asString(json.explanation, "The model returned no explanation."),
+    steps: asStringArray(json.steps),
+    detectedType,
+    choices: asStringArray(json.choices),
+    diagramPoints: normalizePoints(json.diagramPoints),
+    warnings: asStringArray(json.warnings),
+    sources: normalizeSources(json.sources),
+    confidence,
+    engine: `ai:${model}`,
+  };
+}

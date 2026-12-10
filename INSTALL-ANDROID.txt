@@ -1,0 +1,52 @@
+STUDYLENS ANDROID INSTALLER
+===========================
+
+Do NOT extract/unzip the APK file. An APK is itself the Android installer.
+
+Easy option
+-----------
+Open the running StudyLens website in your phone browser or the platform preview,
+then go to:
+
+  /install
+
+Tap “Download StudyLens APK”, then open the downloaded file.
+
+Direct download path on the running server
+------------------------------------------
+  /api/download/apk
+  /downloads/StudyLens-1.0.0.apk
+  /StudyLens-Android-Installer.apk
+
+In this extracted project/source folder
+---------------------------------------
+The ready-to-install APK is at the project root:
+
+  StudyLens-Android-Installer.apk
+
+There is also a copy in:
+
+  public/downloads/StudyLens-1.0.0.apk
+
+Copy the APK to your Android phone using Downloads, Google Drive, USB, email,
+or the platform’s file download. Then tap the APK in the phone’s Files or
+Downloads app.
+
+If the phone saved it as StudyLens-Android-Installer.apk.zip
+-------------------------------------------------------------
+That usually means the browser or file manager incorrectly added .zip.
+Rename it so the final filename ends in exactly:
+
+  .apk
+
+Then tap it again. Do not extract it.
+
+When Android asks for permission
+--------------------------------
+Allow installation from the browser/Files source, then choose Install.
+After installation, open StudyLens and allow camera access for scanning.
+
+iPhone/iPad
+-----------
+APK files are only for Android. On iPhone or iPad, open the website in Safari,
+tap Share, then “Add to Home Screen”.
