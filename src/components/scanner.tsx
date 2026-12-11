@@ -78,6 +78,37 @@ function DiagramView({ d }: { d: Dgm }) {
   );
 }
 
+type Saved = {
+  id: string;
+  label: string;
+  answer: string;
+  steps: string[];
+  formulas: string[];
+  tables: Tbl[];
+  diagram: Dgm | null;
+  t: number;
+};
+
+const HKEY = "studylens-history-v1";
+
+function loadHistory(): Saved[] {
+  try {
+    const raw = localStorage.getItem(HKEY);
+    const v = raw ? (JSON.parse(raw) as Saved[]) : [];
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveHistory(list: Saved[]) {
+  try {
+    localStorage.setItem(HKEY, JSON.stringify(list.slice(0, 120)));
+  } catch {
+    /* storage full or blocked: ignore */
+  }
+}
+
 type Phase = "start" | "starting" | "scanning" | "reading" | "error";
 
 const FAST_MS = 3500; // how often it looks while you are pointing at something
@@ -125,9 +156,15 @@ export default function Scanner() {
   const [tables, setTables] = useState<Tbl[]>([]);
   const [diagram, setDiagram] = useState<Dgm | null>(null);
   const showRef = useRef(false);
+  const [history, setHistory] = useState<Saved[]>([]);
+  const [showHist, setShowHist] = useState(false);
   useEffect(() => {
-    showRef.current = showSteps;
-  }, [showSteps]);
+    showRef.current = showSteps || showHist;
+  }, [showSteps, showHist]);
+  useEffect(() => {
+    const id = window.setTimeout(() => setHistory(loadHistory()), 0);
+    return () => window.clearTimeout(id);
+  }, []);
   const [notice, setNotice] = useState("");
   const [looking, setLooking] = useState(false);
   const [seen, setSeen] = useState("");
@@ -217,6 +254,21 @@ export default function Scanner() {
           setFormulas(json.formulas ?? []);
           setTables(json.tables ?? []);
           setDiagram(json.diagram ?? null);
+          const item: Saved = {
+            id: `${Date.now()}`,
+            label: json.label || "Question",
+            answer: json.answer,
+            steps: json.steps ?? [],
+            formulas: json.formulas ?? [],
+            tables: json.tables ?? [],
+            diagram: json.diagram ?? null,
+            t: Date.now(),
+          };
+          setHistory((prev) => {
+            const next = [item, ...prev.filter((h) => h.label !== item.label)];
+            saveHistory(next);
+            return next;
+          });
           setShowSteps(false);
         }
         if (sameCountRef.current >= 2) nextIn = SLOW_MS;
@@ -375,7 +427,7 @@ export default function Scanner() {
           {(status || notice) && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))]">
               <span className="rounded-full bg-black/60 px-4 py-1.5 text-sm backdrop-blur">{notice || status}</span>
-              <span className="ml-2 self-center text-[10px] text-white/50">v12</span>
+              <span className="ml-2 self-center text-[10px] text-white/50">v13</span>
             </div>
           )}
           {answer && (
@@ -392,6 +444,58 @@ export default function Scanner() {
                   </button>
                 )}
               </div>
+            </div>
+          )}
+          {history.length > 0 && !showHist && !showSteps && (
+            <button
+              onClick={() => setShowHist(true)}
+              className="absolute right-3 top-[calc(max(1rem,env(safe-area-inset-top))+2.6rem)] z-20 rounded-full bg-black/60 px-4 py-1.5 text-sm font-semibold backdrop-blur"
+            >
+              History ({history.length})
+            </button>
+          )}
+          {showHist && (
+            <div className="absolute inset-0 z-30 overflow-y-auto bg-black px-4 pb-24 pt-[max(1rem,env(safe-area-inset-top))]">
+              <div className="sticky top-0 z-10 -mx-4 mb-3 flex items-center justify-between bg-black px-4 py-2">
+                <span className="text-sm font-semibold text-white/70">Saved answers ({history.length})</span>
+                <button onClick={() => setShowHist(false)} className="rounded-full bg-cyan-500 px-5 py-2 text-sm font-bold text-black">
+                  Close
+                </button>
+              </div>
+              <div className="space-y-3">
+                {history.map((h) => (
+                  <button
+                    key={h.id}
+                    onClick={() => {
+                      setLabel(h.label);
+                      setAnswer(h.answer);
+                      setSteps(h.steps);
+                      setFormulas(h.formulas);
+                      setTables(h.tables);
+                      setDiagram(h.diagram);
+                      setShowHist(false);
+                      setShowSteps(true);
+                    }}
+                    className="block w-full rounded-2xl bg-white/10 p-4 text-left"
+                  >
+                    <p className="text-xs font-semibold uppercase tracking-wide text-white/50">
+                      {h.label} · {new Date(h.t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                    </p>
+                    <p className="mt-1 line-clamp-4 whitespace-pre-line font-bold text-cyan-300">{h.answer}</p>
+                    <p className="mt-2 text-xs text-white/50">Tap to open the working</p>
+                  </button>
+                ))}
+              </div>
+              <button
+                onClick={() => {
+                  saveHistory([]);
+                  setHistory([]);
+                  setShowHist(false);
+                }}
+                className="mt-6 w-full rounded-xl bg-white/10 py-3 text-sm text-red-300"
+              >
+                Clear all saved answers
+              </button>
             </div>
           )}
           {showSteps && (
