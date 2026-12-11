@@ -4,10 +4,12 @@ import { callStudyAi, isAiConfigured } from "@/lib/ai";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
+const TEST_MODELS = ["gpt-5.4-mini", "gpt-5.4", "gpt-5.5", "gpt-5.2", "gpt-4.1", "gpt-5.1"];
+
 export async function POST(request: Request) {
-  let body: { imageData?: unknown };
+  let body: { imageData?: unknown; model?: unknown };
   try {
-    body = (await request.json()) as { imageData?: unknown };
+    body = (await request.json()) as { imageData?: unknown; model?: unknown };
   } catch {
     return NextResponse.json({ error: "bad_request" }, { status: 400 });
   }
@@ -23,7 +25,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const solution = await callStudyAi({ prompt: "", imageData, questionType: "auto", choices: [] });
+    const solution = await callStudyAi({ prompt: "", imageData, questionType: "auto", choices: [], model: typeof body.model === "string" && TEST_MODELS.includes(body.model) ? body.model : undefined });
     const answer = solution.answer.trim();
     const found = answer.length > 0 && !answer.startsWith("The model did not return");
     return NextResponse.json({
