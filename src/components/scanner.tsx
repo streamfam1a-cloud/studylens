@@ -273,7 +273,7 @@ export default function Scanner() {
           {(status || notice) && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))]">
               <span className="rounded-full bg-black/60 px-4 py-1.5 text-sm backdrop-blur">{notice || status}</span>
-              <span className="ml-2 self-center text-[10px] text-white/50">v4</span>
+              <span className="ml-2 self-center text-[10px] text-white/50">v5</span>
             </div>
           )}
           {answer && (
@@ -282,7 +282,7 @@ export default function Scanner() {
               onClick={() => steps.length && setShowSteps((v) => !v)}
             >
               <div className="rounded-3xl bg-black/85 p-5 shadow-2xl backdrop-blur">
-                <p className="text-2xl font-bold leading-snug text-cyan-300 [overflow-wrap:anywhere]">{answer}</p>
+                <p className="max-h-[45vh] overflow-y-auto whitespace-pre-line text-xl font-bold leading-snug text-cyan-300 [overflow-wrap:anywhere]">{answer}</p>
                 {showSteps && (
                   <ol className="mt-3 max-h-[35vh] list-decimal space-y-1 overflow-y-auto pl-5 text-sm text-slate-200">
                     {steps.map((s, i) => (
