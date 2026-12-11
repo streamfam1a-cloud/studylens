@@ -15,7 +15,61 @@ interface CallAiOptions {
   model?: string;
 }
 
+export interface Table { title: string; headers: string[]; rows: string[][] }
+export interface Diagram {
+  title: string;
+  nodes: { id: string; label: string; x: number; y: number }[];
+  edges: { from: string; to: string; label?: string }[];
+  highlight: string[];
+}
+
+function normalizeTables(value: unknown): Table[] {
+  if (!Array.isArray(value)) return [];
+  const out: Table[] = [];
+  for (const t of value.slice(0, 6)) {
+    if (!t || typeof t !== "object") continue;
+    const r = t as Record<string, unknown>;
+    const headers = asStringArray(r.headers).slice(0, 12);
+    const rows = Array.isArray(r.rows) ? r.rows.slice(0, 40).map((row) => (Array.isArray(row) ? row.map((c) => asString(c)).slice(0, 12) : [])) : [];
+    if (headers.length || rows.length) out.push({ title: asString(r.title), headers, rows });
+  }
+  return out;
+}
+
+function normalizeDiagram(value: unknown): Diagram | null {
+  if (!value || typeof value !== "object") return null;
+  const r = value as Record<string, unknown>;
+  const nodes: Diagram["nodes"] = [];
+  if (Array.isArray(r.nodes)) {
+    for (const n of r.nodes.slice(0, 40)) {
+      if (!n || typeof n !== "object") continue;
+      const o = n as Record<string, unknown>;
+      const id = asString(o.id);
+      const x = Number(o.x);
+      const y = Number(o.y);
+      if (!id || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+      nodes.push({ id, label: asString(o.label, id).slice(0, 40), x: Math.max(0, Math.min(100, x)), y: Math.max(0, Math.min(60, y)) });
+    }
+  }
+  if (nodes.length < 2) return null;
+  const ids = new Set(nodes.map((n) => n.id));
+  const edges: Diagram["edges"] = [];
+  if (Array.isArray(r.edges)) {
+    for (const e of r.edges.slice(0, 80)) {
+      if (!e || typeof e !== "object") continue;
+      const o = e as Record<string, unknown>;
+      const from = asString(o.from);
+      const to = asString(o.to);
+      if (ids.has(from) && ids.has(to)) edges.push({ from, to, label: asString(o.label).slice(0, 20) || undefined });
+    }
+  }
+  return { title: asString(r.title).slice(0, 80), nodes, edges, highlight: asStringArray(r.highlight).filter((h) => ids.has(h)) };
+}
+
 interface AiJsonShape {
+  formulas?: unknown;
+  tables?: unknown;
+  diagram?: unknown;
   answer?: unknown;
   explanation?: unknown;
   steps?: unknown;
@@ -83,7 +137,7 @@ export function isAiConfigured(userKey?: string): boolean {
   return Boolean(userKey?.trim() || process.env.OPENAI_API_KEY?.trim());
 }
 
-export async function callStudyAi(options: CallAiOptions): Promise<StudySolution & { seen: string; label: string }> {
+export async function callStudyAi(options: CallAiOptions): Promise<StudySolution & { seen: string; label: string; formulas: string[]; tables: Table[]; diagram: Diagram | null }> {
   const apiKey = options.apiKey?.trim() || process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) throw new Error("No AI API key is configured.");
 
@@ -93,21 +147,16 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
   const hasImage = Boolean(options.imageData?.startsWith("data:image/"));
 
   const systemPrompt = [
-    "You are StudyLens, a rigorous study coach for permitted practice, homework review, and exam preparation.",
-    "Analyze the captured question and provide a correct, concise answer plus teachable solution steps.",
-    "For multiple choice, name the matching option letter and text. For worked problems, show clear steps and final answer.",
-    "For short answers, give a direct answer and a brief explanation. For connect/plot questions, infer or list ordered coordinates when visible.",
-    "If an image is unclear, say what is missing instead of inventing details.",
-    "The image is a live camera frame, often a phone photographing a screen or paper: expect glare, tilt, blur, moire, clutter and other UI around it. Find the main question anywhere in the frame, even if small or partly cut off, and ALWAYS answer it as best you can.",
-    "Only if there is truly no question or problem text anywhere, set answer to an empty string.",
-    "Always include a field seen: a short transcription (max 20 words) of the question text you could read, or what you saw instead.",
-    "NEVER leave answer empty if any question text is visible. Answer exactly ONE MAIN question at a time (e.g. Question 2): the main question whose text sits closest to the centre of the image. Answer ALL of its sub-parts, (a), (b), (c) and so on, together in the same reply, one sub-part per line starting with its letter. If the main question has no sub-parts, give the single answer. Never answer a different main question in the same reply. Use the shared stem, table or case study that the question needs.",
-    "Set label to which main question you answered, such as Question 2 or Q2. If the heading is not visible, use the question number if you can see it, else the first 4 words.",
-    "Questions are university level and can be of ANY type: multiple choice, true/false, fill-in-the-blank, calculation, accounting, finance, statistics, engineering, physics, chemistry, programming, proofs, case studies, essay, discuss/explain/evaluate, short answer. Answer each type correctly and in the form it expects, like a top student would.",
-    "Calculations: give the final numerical answers with units plus the key formula and numbers used, compactly (e.g. CV = EV - AC = -100M; CPI = 0.8). Multiple choice / true-false: letter or value plus the option text. Essay, discuss, explain, evaluate questions: a direct structured answer of the key points, about 80 to 150 words, as bullet lines starting with a dash. Programming: the code or result. Do not restate the question.",
-    "Accuracy matters more than speed: work every calculation through carefully (for project networks do a full forward and backward pass; for finance/accounting recompute totals) and double-check before giving the final answer.",
-    "Return only JSON matching this TypeScript type:",
-    '{ answer: string; explanation: string; steps: string[]; detectedType: "multiple-choice"|"short-answer"|"worked"|"drawing"; choices: string[]; diagramPoints: {x:number;y:number;label?:string}[]; seen:string; label:string; confidence:number; warnings:string[]; sources:{title:string;url:string;publisher?:string}[] }',
+    "You are StudyLens, an expert university tutor. The image is a live camera frame, usually a phone photographing a screen or paper: expect glare, tilt, blur, clutter and other UI around the question.",
+    "TASK: solve ONE MAIN question at a time: the main question (e.g. Question 2) whose text sits closest to the centre of the image. Solve ALL of its sub-parts (a), (b), (c)... together. Use the shared stem, data table or case study. Never answer a different main question. Read tables in the image very carefully, cell by cell.",
+    "Questions are university level and of ANY type: multiple choice, true/false, fill-in, calculation, project management (critical path, float, crashing, earned value), accounting, finance, statistics, engineering, physics, chemistry, programming, proofs, case study, essay, discuss/explain/evaluate, diagrams.",
+    "ACCURACY IS CRITICAL. Work every calculation through fully and verify it before answering (forward and backward pass for networks, recompute totals, check units). Answers must be correct.",
+    "ALWAYS show: the formulas used (formulas field), the full step-by-step working with the actual numbers substituted (steps field), any tables the working needs such as a schedule, ES/EF/LS/LF/float table, cost-slope table or crash table (tables field), and a diagram when it helps or the question asks for one (diagram field): e.g. a network diagram with every dependency drawn as an arrow, listing critical-path node ids in highlight. Essay questions: structured key points in steps, no diagram needed.",
+    "Diagram format: nodes on a grid where x is 0-100 (left to right) and y is 0-60 (top to bottom), laid out so arrows do not cross nodes; every edge connects two node ids. Keep node labels short (e.g. '01 | 4wk').",
+    "The answer field is the compact FINAL answer for the main question: one line per sub-part starting with its letter, final numbers with units, no working. For essays give 3 to 6 short key points. Never leave answer empty if any question is visible. Only if there is truly no question text anywhere, set answer to an empty string.",
+    "Set label to the main question you answered (e.g. Question 2). Set seen to a short transcription (max 20 words) of the question text you read.",
+    "Return only JSON, with the working fields written first and answer last, matching this type:",
+    '{ label: string; seen: string; formulas: string[]; steps: string[]; tables: {title:string; headers:string[]; rows:string[][]}[]; diagram: null | {title:string; nodes:{id:string;label:string;x:number;y:number}[]; edges:{from:string;to:string;label?:string}[]; highlight:string[]}; answer: string; detectedType: "multiple-choice"|"short-answer"|"worked"|"drawing"; confidence: number }',
   ].join("\n");
 
   const choiceText = options.choices?.length ? `\nProvided choices:\n${options.choices.map((choice) => `- ${choice}`).join("\n")}` : "";
@@ -127,7 +176,7 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
     model = m;
     const reasoning = /^o\d/.test(m);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), reasoning ? 38_000 : 18_000);
+    const timer = setTimeout(() => controller.abort(), reasoning ? 50_000 : 9_000);
     try {
       const res = await fetch(`${baseUrl}/chat/completions`, {
         method: "POST",
@@ -135,7 +184,7 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
         headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({
           model: m,
-          ...(reasoning ? { max_completion_tokens: 12000, reasoning_effort: "medium" } : { temperature: 0.1, max_tokens: 1500 }),
+          ...(reasoning ? { max_completion_tokens: 16000, reasoning_effort: "medium" } : { temperature: 0.1, max_tokens: 1500 }),
           response_format: { type: "json_object" },
           messages: [
             { role: "system", content: systemPrompt },
@@ -189,6 +238,9 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
     confidence,
     seen: asString(json.seen).slice(0, 160),
     label: asString(json.label).slice(0, 40),
+    formulas: asStringArray(json.formulas).slice(0, 20),
+    tables: normalizeTables(json.tables),
+    diagram: normalizeDiagram(json.diagram),
     engine: `ai:${model}`,
   };
 }
