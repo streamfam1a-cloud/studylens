@@ -4,12 +4,10 @@ import { callStudyAi, isAiConfigured } from "@/lib/ai";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-const TEST_MODELS = ["gpt-5.4-mini", "gpt-5.4", "gpt-5.5", "gpt-5.2", "gpt-4.1", "gpt-5.1"];
-
 export async function POST(request: Request) {
-  let body: { imageData?: unknown; model?: unknown };
+  let body: { imageData?: unknown; crops?: unknown };
   try {
-    body = (await request.json()) as { imageData?: unknown; model?: unknown };
+    body = (await request.json()) as { imageData?: unknown; crops?: unknown };
   } catch {
     return NextResponse.json({ error: "bad_request" }, { status: 400 });
   }
@@ -18,6 +16,9 @@ export async function POST(request: Request) {
     typeof body.imageData === "string" && body.imageData.startsWith("data:image/")
       ? body.imageData.slice(0, 4_500_000)
       : null;
+  const crops = Array.isArray(body.crops)
+    ? body.crops.filter((c): c is string => typeof c === "string" && c.startsWith("data:image/")).slice(0, 2).map((c) => c.slice(0, 3_000_000))
+    : [];
   if (!imageData) return NextResponse.json({ error: "no_image" }, { status: 400 });
 
   if (!isAiConfigured()) {
@@ -25,7 +26,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const solution = await callStudyAi({ prompt: "", imageData, questionType: "auto", choices: [], model: typeof body.model === "string" && TEST_MODELS.includes(body.model) ? body.model : undefined });
+    const solution = await callStudyAi({ prompt: "", imageData, extraImages: crops, questionType: "auto", choices: [] });
     const answer = solution.answer.trim();
     const found = answer.length > 0 && !answer.startsWith("The model did not return");
     return NextResponse.json({
