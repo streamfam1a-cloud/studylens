@@ -26,6 +26,7 @@ interface AiJsonShape {
   warnings?: unknown;
   sources?: unknown;
   seen?: unknown;
+  label?: unknown;
 }
 
 const VALID_TYPES: ResolvedQuestionType[] = ["multiple-choice", "short-answer", "worked", "drawing"];
@@ -82,7 +83,7 @@ export function isAiConfigured(userKey?: string): boolean {
   return Boolean(userKey?.trim() || process.env.OPENAI_API_KEY?.trim());
 }
 
-export async function callStudyAi(options: CallAiOptions): Promise<StudySolution & { seen: string }> {
+export async function callStudyAi(options: CallAiOptions): Promise<StudySolution & { seen: string; label: string }> {
   const apiKey = options.apiKey?.trim() || process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) throw new Error("No AI API key is configured.");
 
@@ -100,12 +101,13 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
     "The image is a live camera frame, often a phone photographing a screen or paper: expect glare, tilt, blur, moire, clutter and other UI around it. Find the main question anywhere in the frame, even if small or partly cut off, and ALWAYS answer it as best you can.",
     "Only if there is truly no question or problem text anywhere, set answer to an empty string.",
     "Always include a field seen: a short transcription (max 20 words) of the question text you could read, or what you saw instead.",
-    "NEVER leave answer empty if any question text is visible. The frame may contain several questions or sub-parts: answer every fully visible one, in order, one per line, each starting with its label like (a) or Q2.",
+    "NEVER leave answer empty if any question text is visible. Answer exactly ONE question at a time: the single question (or single lettered sub-part such as (a), (b) or 3) that sits closest to the centre of the image. If several are near the centre, take the topmost one that is fully readable. Never answer more than one. Use any shared context (a table, a case study, the stem of a multi-part question) that the chosen question needs.",
+    "Set label to a short tag of which question you answered, such as Q1(a), Q2 b), Question 5, or the first 4 words of the question if it has no number.",
     "Questions are university level and can be of ANY type: multiple choice, true/false, fill-in-the-blank, calculation, accounting, finance, statistics, engineering, physics, chemistry, programming, proofs, case studies, essay, discuss/explain/evaluate, short answer. Answer each type correctly and in the form it expects, like a top student would.",
     "Calculations: give the final numerical answers with units plus the key formula and numbers used, compactly (e.g. CV = EV - AC = -100M; CPI = 0.8). Multiple choice / true-false: letter or value plus the option text. Essay, discuss, explain, evaluate questions: a direct structured answer of the key points, about 80 to 150 words, as bullet lines starting with a dash. Programming: the code or result. Do not restate the question.",
     "Accuracy matters more than speed: work every calculation through carefully (for project networks do a full forward and backward pass; for finance/accounting recompute totals) and double-check before giving the final answer.",
     "Return only JSON matching this TypeScript type:",
-    '{ answer: string; explanation: string; steps: string[]; detectedType: "multiple-choice"|"short-answer"|"worked"|"drawing"; choices: string[]; diagramPoints: {x:number;y:number;label?:string}[]; seen:string; confidence:number; warnings:string[]; sources:{title:string;url:string;publisher?:string}[] }',
+    '{ answer: string; explanation: string; steps: string[]; detectedType: "multiple-choice"|"short-answer"|"worked"|"drawing"; choices: string[]; diagramPoints: {x:number;y:number;label?:string}[]; seen:string; label:string; confidence:number; warnings:string[]; sources:{title:string;url:string;publisher?:string}[] }',
   ].join("\n");
 
   const choiceText = options.choices?.length ? `\nProvided choices:\n${options.choices.map((choice) => `- ${choice}`).join("\n")}` : "";
@@ -186,6 +188,7 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
     sources: normalizeSources(json.sources),
     confidence,
     seen: asString(json.seen).slice(0, 160),
+    label: asString(json.label).slice(0, 40),
     engine: `ai:${model}`,
   };
 }
