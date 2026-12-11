@@ -11,6 +11,7 @@ interface CallAiOptions {
   questionType?: QuestionTypeId;
   choices?: string[];
   imageData?: string | null;
+  extraImages?: string[];
   apiKey?: string;
   model?: string;
 }
@@ -153,9 +154,10 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
     "Project management questions follow the PMBOK Guide, 5th Edition (the course text): 5 process groups, 10 knowledge areas, 47 processes, and its exact terms, formulas and ITTOs (WBS, CPM, PERT = (O+4M+P)/6, EV formulas CV=EV-AC, SV=EV-PV, CPI=EV/AC, SPI=EV/PV, EAC=BAC/CPI, ETC=EAC-AC, VAC=BAC-EAC, TCPI). Use those names when answering. Mention agile and other practices where asked.",
     "ACCURACY IS CRITICAL. Work every calculation through fully and verify it before answering (forward and backward pass for networks, recompute totals, check units). Answers must be correct.",
     "ALWAYS show: the formulas used (formulas field), the full step-by-step working with the actual numbers substituted (steps field), any tables the working needs such as a schedule, ES/EF/LS/LF/float table, cost-slope table or crash table (tables field), and a diagram when it helps or the question asks for one (diagram field): e.g. a network diagram with every dependency drawn as an arrow, listing critical-path node ids in highlight. Essay questions: structured key points in steps, no diagram needed.",
+    "Reading tables: transcribe every table cell exactly as printed, digit by digit, using the zoomed images. Make the FIRST entry in tables a table titled Data as read containing the given data exactly as you read it, so the student can check it. Sanity-check it (e.g. crash duration is not longer than normal duration, crash cost is not lower than normal cost; every predecessor exists) and re-read any cell that fails.",
     "Diagram format: nodes on a grid where x is 0-100 (left to right) and y is 0-60 (top to bottom), laid out so arrows do not cross nodes; every edge connects two node ids. Keep node labels short (e.g. '01 | 4wk').",
     "The answer field is the compact FINAL answer for the main question: one line per sub-part starting with its letter, final numbers with units, no working. For essays give 3 to 6 short key points. Never leave answer empty if any question is visible. Only if there is truly no question text anywhere, set answer to an empty string.",
-    "Set label to the main question you answered (e.g. Question 2). Set seen to a short transcription (max 20 words) of the question text you read.",
+    "Set label ONLY from a question number or heading that is actually printed and visible in the frame (e.g. Question 2). If the heading is not visible, do NOT guess a number: label it by topic, e.g. Project network question. Set seen to a short transcription (max 20 words) of the question text you read.",
     "Return only JSON, with the working fields written first and answer last, matching this type:",
     '{ label: string; seen: string; formulas: string[]; steps: string[]; tables: {title:string; headers:string[]; rows:string[][]}[]; diagram: null | {title:string; nodes:{id:string;label:string;x:number;y:number}[]; edges:{from:string;to:string;label?:string}[]; highlight:string[]}; answer: string; detectedType: "multiple-choice"|"short-answer"|"worked"|"drawing"; confidence: number }',
   ].join("\n");
@@ -168,6 +170,12 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
     ? [
         { type: "text", text: userText },
         { type: "image_url", image_url: { url: options.imageData, detail: "high" } },
+        ...(options.extraImages?.length
+          ? [
+              { type: "text", text: "The next images are zoomed overlapping halves of the SAME frame (first and second half). Use them to read small print, headings and every table digit exactly; they are not separate questions." },
+              ...options.extraImages.map((u) => ({ type: "image_url", image_url: { url: u, detail: "high" } })),
+            ]
+          : []),
       ]
     : userText;
 
