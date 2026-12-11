@@ -180,6 +180,8 @@ export default function Scanner() {
   const showRef = useRef(false);
   const [history, setHistory] = useState<Saved[]>([]);
   const [showHist, setShowHist] = useState(false);
+  const [black, setBlack] = useState(false);
+  const blackTicksRef = useRef(0);
   useEffect(() => {
     showRef.current = showSteps || showHist;
   }, [showSteps, showHist]);
@@ -322,6 +324,19 @@ export default function Scanner() {
       const manual = forceRef.current;
       if (!smallRef.current) smallRef.current = document.createElement("canvas");
       const g = grabGray(video, smallRef.current);
+      if (g) {
+        let sm = 0;
+        let sm2 = 0;
+        for (let i = 0; i < g.length; i++) {
+          sm += g[i];
+          sm2 += g[i] * g[i];
+        }
+        const mu = sm / g.length;
+        const dark = Math.sqrt(Math.max(0, sm2 / g.length - mu * mu)) < 2.5;
+        blackTicksRef.current = dark ? blackTicksRef.current + 1 : 0;
+        const isBlack = blackTicksRef.current >= 10;
+        setBlack((prev) => (prev === isBlack ? prev : isBlack));
+      }
       let viewChanged = false;
       if (g) {
         const prev = prevGrayRef.current;
@@ -371,6 +386,44 @@ export default function Scanner() {
       );
     });
 
+  const attachStream = async (stream: MediaStream) => {
+    const video = videoRef.current;
+    if (!video) return false;
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = stream;
+    video.srcObject = stream;
+    void video.play().catch(() => undefined);
+    for (let i = 0; i < 20; i++) {
+      if (video.readyState >= 2 && video.videoWidth > 0) return true;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return false;
+  };
+
+  const switchCamera = async () => {
+    try {
+      const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+      if (devs.length < 2) {
+        setNotice("Only one camera found on this device.");
+        window.setTimeout(() => setNotice(""), 3000);
+        return;
+      }
+      const cur = streamRef.current?.getVideoTracks()[0]?.getSettings().deviceId;
+      const idx = devs.findIndex((d) => d.deviceId === cur);
+      const next = devs[(idx + 1) % devs.length];
+      const stream = await openCamera(
+        { video: { deviceId: { exact: next.deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
+        12000,
+      );
+      await attachStream(stream);
+      blackTicksRef.current = 0;
+      setBlack(false);
+    } catch {
+      setNotice("Couldn't switch camera. Try closing other apps using the camera.");
+      window.setTimeout(() => setNotice(""), 3500);
+    }
+  };
+
   const start = async () => {
     setPhaseBoth("starting");
     setNotice("");
@@ -380,22 +433,27 @@ export default function Scanner() {
       return;
     }
     try {
-      let stream: MediaStream;
-      try {
-        stream = await openCamera(
-          { video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
-          12000,
-        );
-      } catch (first) {
-        if (first instanceof DOMException && first.name === "NotAllowedError") throw first;
-        stream = await openCamera({ video: true, audio: false }, 12000);
+      const attempts: MediaStreamConstraints[] = [
+        { video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
+        { video: true, audio: false },
+        { video: { facingMode: "user" }, audio: false },
+      ];
+      let ok = false;
+      let lastErr: unknown = null;
+      for (const c of attempts) {
+        try {
+          const stream = await openCamera(c, 12000);
+          if (await attachStream(stream)) {
+            ok = true;
+            break;
+          }
+          stream.getTracks().forEach((t) => t.stop());
+        } catch (e) {
+          lastErr = e;
+          if (e instanceof DOMException && e.name === "NotAllowedError") throw e;
+        }
       }
-      streamRef.current = stream;
-      const video = videoRef.current;
-      if (video) {
-        video.srcObject = stream;
-        void video.play().catch(() => undefined);
-      }
+      if (!ok) throw lastErr ?? new Error("no picture");
       setPhaseBoth("scanning");
     } catch (error) {
       const name = error instanceof DOMException ? error.name : error instanceof Error ? error.message : "";
@@ -434,7 +492,9 @@ export default function Scanner() {
   };
 
   const status =
-    phase === "reading"
+    black
+      ? "Camera shows black. Tap Switch camera"
+      : phase === "reading"
       ? "Reading…"
       : looking
         ? `Saw: ${seen || "nothing readable"}`
@@ -477,7 +537,7 @@ export default function Scanner() {
           {(status || notice) && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))]">
               <span className="rounded-full bg-black/60 px-4 py-1.5 text-sm backdrop-blur">{notice || status}</span>
-              <span className="ml-2 self-center text-[10px] text-white/50">v14</span>
+              <span className="ml-2 self-center text-[10px] text-white/50">v15</span>
             </div>
           )}
           {answer && (
@@ -500,6 +560,14 @@ export default function Scanner() {
                 )}
               </div>
             </div>
+          )}
+          {!showHist && !showSteps && (
+            <button
+              onClick={() => void switchCamera()}
+              className="absolute left-3 top-[calc(max(1rem,env(safe-area-inset-top))+2.6rem)] z-20 rounded-full bg-black/60 px-4 py-1.5 text-sm font-semibold backdrop-blur"
+            >
+              Switch camera
+            </button>
           )}
           {history.length > 0 && !showHist && !showSteps && (
             <button
