@@ -29,7 +29,11 @@ export async function POST(request: Request) {
     return NextResponse.json({
       found,
       answer: found ? answer : "",
-      steps: found ? solution.steps.slice(0, 12) : [],
+      steps: found ? solution.steps.slice(0, 40) : [],
+      formulas: found ? solution.formulas : [],
+      tables: found ? solution.tables : [],
+      diagram: found ? solution.diagram : null,
+      engine: solution.engine,
       confidence: solution.confidence,
       seen: solution.seen,
       label: solution.label,
