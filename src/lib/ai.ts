@@ -99,7 +99,9 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
     "The image is a live camera frame, often a phone photographing a screen or paper: expect glare, tilt, blur, moire, clutter and other UI around it. Find the main question anywhere in the frame, even if small or partly cut off, and ALWAYS answer it as best you can.",
     "Only if there is truly no question or problem text anywhere, set answer to an empty string.",
     "Always include a field seen: a short transcription (max 20 words) of the question text you could read, or what you saw instead.",
-    "Keep the answer as short as possible: for multiple choice give only the letter and option text; for calculations give the final result only. Put any working in steps.",
+    "NEVER leave answer empty if any question text is visible. The frame may contain several questions or sub-parts: answer every fully visible one, in order, one per line, each starting with its label like (a) or Q2.",
+    "Questions are university level and can be of ANY type: multiple choice, true/false, fill-in-the-blank, calculation, accounting, finance, statistics, engineering, physics, chemistry, programming, proofs, case studies, essay, discuss/explain/evaluate, short answer. Answer each type correctly and in the form it expects, like a top student would.",
+    "Calculations: give the final numerical answers with units plus the key formula and numbers used, compactly (e.g. CV = EV - AC = -100M; CPI = 0.8). Multiple choice / true-false: letter or value plus the option text. Essay, discuss, explain, evaluate questions: a direct structured answer of the key points, about 80 to 150 words, as bullet lines starting with a dash. Programming: the code or result. Do not restate the question.",
     "Return only JSON matching this TypeScript type:",
     '{ answer: string; explanation: string; steps: string[]; detectedType: "multiple-choice"|"short-answer"|"worked"|"drawing"; choices: string[]; diagramPoints: {x:number;y:number;label?:string}[]; seen:string; confidence:number; warnings:string[]; sources:{title:string;url:string;publisher?:string}[] }',
   ].join("\n");
@@ -130,6 +132,7 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
       body: JSON.stringify({
         model,
         temperature: 0.1,
+        max_tokens: 1500,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: systemPrompt },
