@@ -25,6 +25,7 @@ interface AiJsonShape {
   confidence?: unknown;
   warnings?: unknown;
   sources?: unknown;
+  seen?: unknown;
 }
 
 const VALID_TYPES: ResolvedQuestionType[] = ["multiple-choice", "short-answer", "worked", "drawing"];
@@ -81,12 +82,12 @@ export function isAiConfigured(userKey?: string): boolean {
   return Boolean(userKey?.trim() || process.env.OPENAI_API_KEY?.trim());
 }
 
-export async function callStudyAi(options: CallAiOptions): Promise<StudySolution> {
+export async function callStudyAi(options: CallAiOptions): Promise<StudySolution & { seen: string }> {
   const apiKey = options.apiKey?.trim() || process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) throw new Error("No AI API key is configured.");
 
   const baseUrl = (process.env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/$/, "");
-  const model = options.model?.trim() || process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini";
+  const model = options.model?.trim() || process.env.OPENAI_MODEL?.trim() || "gpt-4o";
   const hasImage = Boolean(options.imageData?.startsWith("data:image/"));
 
   const systemPrompt = [
@@ -95,10 +96,12 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
     "For multiple choice, name the matching option letter and text. For worked problems, show clear steps and final answer.",
     "For short answers, give a direct answer and a brief explanation. For connect/plot questions, infer or list ordered coordinates when visible.",
     "If an image is unclear, say what is missing instead of inventing details.",
-    "If the image contains no readable question, set answer to an empty string and confidence to 0.",
+    "The image is a live camera frame, often a phone photographing a screen or paper: expect glare, tilt, blur, moire, clutter and other UI around it. Find the main question anywhere in the frame, even if small or partly cut off, and ALWAYS answer it as best you can.",
+    "Only if there is truly no question or problem text anywhere, set answer to an empty string.",
+    "Always include a field seen: a short transcription (max 20 words) of the question text you could read, or what you saw instead.",
     "Keep the answer as short as possible: for multiple choice give only the letter and option text; for calculations give the final result only. Put any working in steps.",
     "Return only JSON matching this TypeScript type:",
-    '{ answer: string; explanation: string; steps: string[]; detectedType: "multiple-choice"|"short-answer"|"worked"|"drawing"; choices: string[]; diagramPoints: {x:number;y:number;label?:string}[]; confidence:number; warnings:string[]; sources:{title:string;url:string;publisher?:string}[] }',
+    '{ answer: string; explanation: string; steps: string[]; detectedType: "multiple-choice"|"short-answer"|"worked"|"drawing"; choices: string[]; diagramPoints: {x:number;y:number;label?:string}[]; seen:string; confidence:number; warnings:string[]; sources:{title:string;url:string;publisher?:string}[] }',
   ].join("\n");
 
   const choiceText = options.choices?.length ? `\nProvided choices:\n${options.choices.map((choice) => `- ${choice}`).join("\n")}` : "";
@@ -174,6 +177,7 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
     warnings: asStringArray(json.warnings),
     sources: normalizeSources(json.sources),
     confidence,
+    seen: asString(json.seen).slice(0, 160),
     engine: `ai:${model}`,
   };
 }
