@@ -47,6 +47,7 @@ export default function Scanner() {
   const [showSteps, setShowSteps] = useState(false);
   const [notice, setNotice] = useState("");
   const [looking, setLooking] = useState(false);
+  const [seen, setSeen] = useState("");
 
   const setPhaseBoth = (p: Phase) => {
     phaseRef.current = p;
@@ -93,6 +94,7 @@ export default function Scanner() {
         found?: boolean;
         answer?: string;
         steps?: string[];
+        seen?: string;
         error?: string;
         message?: string;
       };
@@ -118,6 +120,7 @@ export default function Scanner() {
         if (sameCountRef.current >= 2) nextIn = SLOW_MS;
       } else {
         setLooking(true);
+        setSeen(json.seen ?? "");
         if (manual) flash("No question found. Fill the screen with it and tap again.");
       }
     } catch {
@@ -230,7 +233,7 @@ export default function Scanner() {
     phase === "reading"
       ? "Reading…"
       : looking
-        ? "Looking for a question… fill the screen with it"
+        ? `Saw: ${seen || "nothing readable"}`
         : answer
           ? ""
           : "Point at a question";
@@ -270,6 +273,7 @@ export default function Scanner() {
           {(status || notice) && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))]">
               <span className="rounded-full bg-black/60 px-4 py-1.5 text-sm backdrop-blur">{notice || status}</span>
+              <span className="ml-2 self-center text-[10px] text-white/50">v4</span>
             </div>
           )}
           {answer && (
