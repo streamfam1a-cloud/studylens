@@ -112,7 +112,7 @@ function saveHistory(list: Saved[]) {
 type Phase = "start" | "starting" | "scanning" | "reading" | "error";
 
 const FAST_MS = 3500; // how often it looks while you are pointing at something
-const SLOW_MS = 12000; // how often once the answer has stopped changing
+const SLOW_MS = 25000; // how often once the answer has stopped changing
 const MAX_READS = 400; // safety cap per session
 
 function isBlank(video: HTMLVideoElement, canvas: HTMLCanvasElement) {
@@ -134,6 +134,24 @@ function isBlank(video: HTMLVideoElement, canvas: HTMLCanvasElement) {
   return Math.sqrt(Math.max(0, sum2 / n - mean * mean)) < 2.5; // covered lens or pitch black
 }
 
+function grabGray(video: HTMLVideoElement, canvas: HTMLCanvasElement): Uint8Array | null {
+  canvas.width = 32;
+  canvas.height = 18;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.drawImage(video, 0, 0, 32, 18);
+  const d = ctx.getImageData(0, 0, 32, 18).data;
+  const out = new Uint8Array(d.length / 4);
+  for (let i = 0, j = 0; i < d.length; i += 4, j++) out[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+  return out;
+}
+
+function meanDiff(a: Uint8Array, b: Uint8Array) {
+  let t = 0;
+  for (let i = 0; i < a.length; i++) t += Math.abs(a[i] - b[i]);
+  return t / a.length;
+}
+
 export default function Scanner() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const smallRef = useRef<HTMLCanvasElement | null>(null);
@@ -143,6 +161,10 @@ export default function Scanner() {
   const phaseRef = useRef<Phase>("start");
   const busyRef = useRef(false);
   const forceRef = useRef(false);
+  const prevGrayRef = useRef<Uint8Array | null>(null);
+  const readGrayRef = useRef<Uint8Array | null>(null);
+  const stableRef = useRef(0);
+  const lastReadAtRef = useRef(0);
   const nextAtRef = useRef(0);
   const lastSigRef = useRef("");
   const sameCountRef = useRef(0);
@@ -298,12 +320,25 @@ export default function Scanner() {
       if (!video || video.readyState < 2 || !video.videoWidth) return;
       if (busyRef.current || document.hidden || showRef.current) return;
       const manual = forceRef.current;
-      if (!manual) {
+      if (!smallRef.current) smallRef.current = document.createElement("canvas");
+      const g = grabGray(video, smallRef.current);
+      let viewChanged = false;
+      if (g) {
+        const prev = prevGrayRef.current;
+        stableRef.current = prev && meanDiff(g, prev) < 7 ? stableRef.current + 1 : 0;
+        prevGrayRef.current = g;
+        const last = readGrayRef.current;
+        // The page moved to something new and then held still: read it right away.
+        viewChanged = !!last && meanDiff(g, last) > 12 && stableRef.current >= 2 && Date.now() - lastReadAtRef.current > 2500;
+      }
+      if (!manual && !viewChanged) {
         if (Date.now() < nextAtRef.current) return;
         if (readsRef.current >= MAX_READS) return;
-        if (!smallRef.current) smallRef.current = document.createElement("canvas");
         if (isBlank(video, smallRef.current)) return;
       }
+      if (viewChanged) sameCountRef.current = 0;
+      readGrayRef.current = g;
+      lastReadAtRef.current = Date.now();
       forceRef.current = false;
       void read(manual);
     }, 500);
@@ -377,6 +412,21 @@ export default function Scanner() {
     }
   };
 
+  const dismiss = () => {
+    setAnswer("");
+    setLabel("");
+    setSteps([]);
+    setFormulas([]);
+    setTables([]);
+    setDiagram(null);
+    setLooking(false);
+    setSeen("");
+    lastSigRef.current = "";
+    sameCountRef.current = 0;
+    readGrayRef.current = null;
+    nextAtRef.current = Date.now() + 1500;
+  };
+
   const rescan = () => {
     readsRef.current = 0;
     sameCountRef.current = 0;
@@ -427,13 +477,18 @@ export default function Scanner() {
           {(status || notice) && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))]">
               <span className="rounded-full bg-black/60 px-4 py-1.5 text-sm backdrop-blur">{notice || status}</span>
-              <span className="ml-2 self-center text-[10px] text-white/50">v13</span>
+              <span className="ml-2 self-center text-[10px] text-white/50">v14</span>
             </div>
           )}
           {answer && (
             <div className="absolute inset-x-0 bottom-0 z-10 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
               <div className="rounded-3xl bg-black/85 p-5 shadow-2xl backdrop-blur">
-                {label && <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-white/60">Answer for {label}</p>}
+                <div className="mb-1 flex items-center justify-between gap-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-white/60">{label ? `Answer for ${label}` : "Answer"}</p>
+                  <button onClick={dismiss} aria-label="Clear answer and scan the next question" className="rounded-full bg-white/20 px-4 py-1.5 text-sm font-bold">
+                    Next ✕
+                  </button>
+                </div>
                 <p className="max-h-[38vh] overflow-y-auto whitespace-pre-line text-xl font-bold leading-snug text-cyan-300 [overflow-wrap:anywhere]">{answer}</p>
                 {(steps.length > 0 || formulas.length > 0 || tables.length > 0 || diagram) && (
                   <button
