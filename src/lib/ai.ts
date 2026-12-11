@@ -142,7 +142,7 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
   if (!apiKey) throw new Error("No AI API key is configured.");
 
   const baseUrl = (process.env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/$/, "");
-  const models = options.model?.trim() ? [options.model.trim()] : process.env.OPENAI_MODEL?.trim() ? [process.env.OPENAI_MODEL.trim()] : ["o4-mini", "gpt-4o"];
+  const models = options.model?.trim() ? [options.model.trim()] : process.env.OPENAI_MODEL?.trim() ? [process.env.OPENAI_MODEL.trim()] : ["gpt-5.4-mini", "gpt-4.1"];
   let model = models[0];
   const hasImage = Boolean(options.imageData?.startsWith("data:image/"));
 
@@ -175,7 +175,7 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
   const failures: string[] = [];
   for (const m of models) {
     model = m;
-    const reasoning = /^o\d/.test(m);
+    const reasoning = /^(o\d|gpt-[5-9])/.test(m);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), reasoning ? 50_000 : 9_000);
     try {
