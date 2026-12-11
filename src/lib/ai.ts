@@ -172,6 +172,7 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
 
   let response: Response | null = null;
   let lastError = "AI request failed";
+  const failures: string[] = [];
   for (const m of models) {
     model = m;
     const reasoning = /^o\d/.test(m);
@@ -204,8 +205,10 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
       } catch {
         if (errorText) lastError += `: ${errorText.slice(0, 180)}`;
       }
+      failures.push(`${m}: ${lastError.slice(0, 150)}`);
     } catch (e) {
       lastError = e instanceof Error && e.name === "AbortError" ? "AI took too long" : e instanceof Error ? e.message : lastError;
+      failures.push(`${m}: ${lastError.slice(0, 150)}`);
     } finally {
       clearTimeout(timer);
     }
@@ -241,6 +244,6 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
     formulas: asStringArray(json.formulas).slice(0, 20),
     tables: normalizeTables(json.tables),
     diagram: normalizeDiagram(json.diagram),
-    engine: `ai:${model}`,
+    engine: `ai:${model}${failures.length ? ` | failed: ${failures.join(" ; ")}` : ""}`,
   };
 }
