@@ -170,69 +170,23 @@ export default function Scanner() {
     return () => window.clearInterval(id);
   }, [phase, read]);
 
-  const openCamera = (constraints: MediaStreamConstraints, ms: number) =>
-    new Promise<MediaStream>((resolve, reject) => {
-      let settled = false;
-      const timer = window.setTimeout(() => {
-        settled = true;
-        reject(new Error("timeout"));
-      }, ms);
-      navigator.mediaDevices.getUserMedia(constraints).then(
-        (stream) => {
-          if (settled) {
-            stream.getTracks().forEach((t) => t.stop());
-            return;
-          }
-          settled = true;
-          window.clearTimeout(timer);
-          resolve(stream);
-        },
-        (error) => {
-          if (settled) return;
-          settled = true;
-          window.clearTimeout(timer);
-          reject(error);
-        },
-      );
-    });
-
   const start = async () => {
     setPhaseBoth("starting");
     setNotice("");
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setNotice("This browser can't open the camera.");
-      setPhaseBoth("error");
-      return;
-    }
     try {
-      let stream: MediaStream;
-      try {
-        stream = await openCamera(
-          { video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
-          12000,
-        );
-      } catch (first) {
-        if (first instanceof DOMException && first.name === "NotAllowedError") throw first;
-        stream = await openCamera({ video: true, audio: false }, 12000);
-      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+        audio: false,
+      });
       streamRef.current = stream;
       const video = videoRef.current;
       if (video) {
         video.srcObject = stream;
-        void video.play().catch(() => undefined);
+        await video.play().catch(() => undefined);
       }
       setPhaseBoth("scanning");
-    } catch (error) {
-      const name = error instanceof DOMException ? error.name : error instanceof Error ? error.message : "";
-      if (name === "NotAllowedError" || name === "SecurityError") {
-        setNotice("Camera is blocked. Click the camera icon in the address bar, choose Allow, then try again.");
-      } else if (name === "NotFoundError" || name === "OverconstrainedError") {
-        setNotice("No camera found on this device.");
-      } else if (name === "NotReadableError" || name === "AbortError") {
-        setNotice("The camera is busy. Close other apps or tabs using it, then try again.");
-      } else {
-        setNotice("The camera didn't respond. Look for an Allow pop-up near the address bar, or close other tabs using the camera, then try again.");
-      }
+    } catch {
+      setNotice("Camera blocked. Allow camera access for this app and try again.");
       setPhaseBoth("error");
     }
   };
@@ -263,7 +217,7 @@ export default function Scanner() {
             disabled={phase === "starting"}
             className="rounded-2xl bg-cyan-500 px-10 py-4 text-lg font-semibold text-black disabled:opacity-60"
           >
-            {phase === "starting" ? "Starting…" : phase === "error" ? "Try again" : "Start camera"}
+            {phase === "starting" ? "Starting…" : "Start camera"}
           </button>
           <p className="max-w-xs text-xs text-slate-400">For practice, homework review and permitted study use.</p>
           {notice && <p className="max-w-xs text-sm text-amber-300">{notice}</p>}
