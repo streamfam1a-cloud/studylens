@@ -48,6 +48,7 @@ export default function Scanner() {
   const [notice, setNotice] = useState("");
   const [looking, setLooking] = useState(false);
   const [seen, setSeen] = useState("");
+  const [label, setLabel] = useState("");
 
   const setPhaseBoth = (p: Phase) => {
     phaseRef.current = p;
@@ -95,6 +96,7 @@ export default function Scanner() {
         answer?: string;
         steps?: string[];
         seen?: string;
+        label?: string;
         error?: string;
         message?: string;
       };
@@ -114,6 +116,7 @@ export default function Scanner() {
           lastSigRef.current = sig;
           setNotice("");
           setAnswer(json.answer);
+          setLabel(json.label ?? "");
           setSteps(json.steps ?? []);
           setShowSteps(false);
         }
@@ -273,7 +276,7 @@ export default function Scanner() {
           {(status || notice) && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))]">
               <span className="rounded-full bg-black/60 px-4 py-1.5 text-sm backdrop-blur">{notice || status}</span>
-              <span className="ml-2 self-center text-[10px] text-white/50">v6</span>
+              <span className="ml-2 self-center text-[10px] text-white/50">v7</span>
             </div>
           )}
           {answer && (
@@ -282,6 +285,7 @@ export default function Scanner() {
               onClick={() => steps.length && setShowSteps((v) => !v)}
             >
               <div className="rounded-3xl bg-black/85 p-5 shadow-2xl backdrop-blur">
+                {label && <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-white/60">Answer for {label}</p>}
                 <p className="max-h-[45vh] overflow-y-auto whitespace-pre-line text-xl font-bold leading-snug text-cyan-300 [overflow-wrap:anywhere]">{answer}</p>
                 {showSteps && (
                   <ol className="mt-3 max-h-[35vh] list-decimal space-y-1 overflow-y-auto pl-5 text-sm text-slate-200">
