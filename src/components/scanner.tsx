@@ -15,8 +15,8 @@ function DiagramView({ d }: { d: Dgm }) {
   const H = 60;
   const byId = new Map(d.nodes.map((n) => [n.id, n]));
   const hi = new Set(d.highlight);
-  const bw = 11;
   const bh = 6;
+  const wOf = (n: { label: string }) => Math.min(34, Math.max(11, n.label.length * 1.55 + 3));
   return (
     <svg viewBox={`-4 -4 ${W + 8} ${H + 8}`} className="w-full rounded-xl bg-white/5">
       <defs>
@@ -35,16 +35,15 @@ function DiagramView({ d }: { d: Dgm }) {
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const len = Math.hypot(dx, dy) || 1;
-        const k = Math.min(bw / 2 / Math.abs(dx || 1e-6), bh / 2 / Math.abs(dy || 1e-6));
-        const ox = dx * k;
-        const oy = dy * k;
+        const ka = Math.min(wOf(a) / 2 / Math.abs(dx || 1e-6), bh / 2 / Math.abs(dy || 1e-6));
+        const kb = Math.min(wOf(b) / 2 / Math.abs(dx || 1e-6), bh / 2 / Math.abs(dy || 1e-6));
         return (
           <g key={i}>
             <line
-              x1={a.x + ox}
-              y1={a.y + oy}
-              x2={b.x - ox}
-              y2={b.y - oy}
+              x1={a.x + dx * ka}
+              y1={a.y + dy * ka}
+              x2={b.x - dx * kb}
+              y2={b.y - dy * kb}
               stroke={crit ? "#f87171" : "#94a3b8"}
               strokeWidth={crit ? 0.9 : 0.5}
               markerEnd={`url(#${crit ? "ahc" : "ah"})`}
@@ -61,16 +60,16 @@ function DiagramView({ d }: { d: Dgm }) {
       {d.nodes.map((n) => (
         <g key={n.id}>
           <rect
-            x={n.x - bw / 2}
+            x={n.x - wOf(n) / 2}
             y={n.y - bh / 2}
-            width={bw}
+            width={wOf(n)}
             height={bh}
             rx="1.2"
             fill={hi.has(n.id) ? "#7f1d1d" : "#0f172a"}
             stroke={hi.has(n.id) ? "#f87171" : "#22d3ee"}
             strokeWidth="0.5"
           />
-          <text x={n.x} y={n.y + 0.9} fontSize="2.8" fill="#fff" textAnchor="middle">
+          <text x={n.x} y={n.y + 0.9} fontSize={wOf(n) > 14 ? 2.3 : 2.8} fill="#fff" textAnchor="middle">
             {n.label}
           </text>
         </g>
@@ -155,15 +154,25 @@ export default function Scanner() {
     const video = videoRef.current;
     if (!video || busyRef.current || !video.videoWidth) return;
     if (!bigRef.current) bigRef.current = document.createElement("canvas");
-    const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight));
-    const w = Math.round(video.videoWidth * scale);
-    const h = Math.round(video.videoHeight * scale);
-    bigRef.current.width = w;
-    bigRef.current.height = h;
-    const ctx = bigRef.current.getContext("2d");
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0, w, h);
-    const imageData = bigRef.current.toDataURL("image/jpeg", 0.85);
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    const grab = (sx: number, sy: number, sw: number, sh: number, max: number, q: number) => {
+      const k = Math.min(1, max / Math.max(sw, sh));
+      const cv = bigRef.current as HTMLCanvasElement;
+      cv.width = Math.round(sw * k);
+      cv.height = Math.round(sh * k);
+      const cx = cv.getContext("2d");
+      if (!cx) return "";
+      cx.drawImage(video, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+      return cv.toDataURL("image/jpeg", q);
+    };
+    const imageData = grab(0, 0, vw, vh, 1600, 0.85);
+    if (!imageData) return;
+    // Zoomed halves (with overlap) so small print and table digits are read accurately.
+    const crops =
+      vh >= vw
+        ? [grab(0, 0, vw, vh * 0.56, 1500, 0.85), grab(0, vh * 0.44, vw, vh * 0.56, 1500, 0.85)]
+        : [grab(0, 0, vw * 0.56, vh, 1500, 0.85), grab(vw * 0.44, 0, vw * 0.56, vh, 1500, 0.85)];
 
     busyRef.current = true;
     readsRef.current += 1;
@@ -173,7 +182,7 @@ export default function Scanner() {
       const res = await fetch("/api/solve", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ imageData }),
+        body: JSON.stringify({ imageData, crops }),
       });
       const json = (await res.json()) as {
         found?: boolean;
@@ -366,7 +375,7 @@ export default function Scanner() {
           {(status || notice) && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))]">
               <span className="rounded-full bg-black/60 px-4 py-1.5 text-sm backdrop-blur">{notice || status}</span>
-              <span className="ml-2 self-center text-[10px] text-white/50">v10</span>
+              <span className="ml-2 self-center text-[10px] text-white/50">v12</span>
             </div>
           )}
           {answer && (
