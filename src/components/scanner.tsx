@@ -4,46 +4,27 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 type Phase = "start" | "starting" | "scanning" | "reading" | "error";
 
-const TICK_MS = 450;
-const STABLE_TICKS = 3; // ~1.3s of holding steady before reading
-const MOVE_LIMIT = 7; // average pixel change that counts as "moving"
-const NEW_SCENE_LIMIT = 16; // change vs last read that counts as a new question
-const MIN_DETAIL = 5; // edge detail needed to count as "text on paper"
-const COOLDOWN_MS = 3500;
+const FAST_MS = 3500; // how often it looks while you are pointing at something
+const SLOW_MS = 12000; // how often once the answer has stopped changing
+const MAX_READS = 400; // safety cap per session
 
-function grab(video: HTMLVideoElement, canvas: HTMLCanvasElement, w: number, h: number) {
-  canvas.width = w;
-  canvas.height = h;
+function isBlank(video: HTMLVideoElement, canvas: HTMLCanvasElement) {
+  canvas.width = 32;
+  canvas.height = 18;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) return null;
-  ctx.drawImage(video, 0, 0, w, h);
-  return ctx.getImageData(0, 0, w, h).data;
-}
-
-function toGray(data: Uint8ClampedArray) {
-  const out = new Uint8Array(data.length / 4);
-  for (let i = 0, j = 0; i < data.length; i += 4, j++) {
-    out[j] = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
-  }
-  return out;
-}
-
-function meanDiff(a: Uint8Array, b: Uint8Array) {
+  if (!ctx) return false;
+  ctx.drawImage(video, 0, 0, 32, 18);
+  const d = ctx.getImageData(0, 0, 32, 18).data;
   let sum = 0;
-  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
-  return sum / a.length;
-}
-
-function detail(gray: Uint8Array, w: number, h: number) {
-  let sum = 0;
-  let n = 0;
-  for (let y = 0; y < h; y += 2) {
-    for (let x = 1; x < w; x += 2) {
-      sum += Math.abs(gray[y * w + x] - gray[y * w + x - 1]);
-      n++;
-    }
+  let sum2 = 0;
+  const n = d.length / 4;
+  for (let i = 0; i < d.length; i += 4) {
+    const g = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+    sum += g;
+    sum2 += g * g;
   }
-  return sum / Math.max(1, n);
+  const mean = sum / n;
+  return Math.sqrt(Math.max(0, sum2 / n - mean * mean)) < 2.5; // covered lens or pitch black
 }
 
 export default function Scanner() {
@@ -53,18 +34,19 @@ export default function Scanner() {
   const streamRef = useRef<MediaStream | null>(null);
 
   const phaseRef = useRef<Phase>("start");
-  const prevRef = useRef<Uint8Array | null>(null);
-  const lastReadRef = useRef<Uint8Array | null>(null);
-  const stableRef = useRef(0);
   const busyRef = useRef(false);
-  const lastCallRef = useRef(0);
   const forceRef = useRef(false);
+  const nextAtRef = useRef(0);
+  const lastSigRef = useRef("");
+  const sameCountRef = useRef(0);
+  const readsRef = useRef(0);
 
   const [phase, setPhase] = useState<Phase>("start");
   const [answer, setAnswer] = useState("");
   const [steps, setSteps] = useState<string[]>([]);
   const [showSteps, setShowSteps] = useState(false);
   const [notice, setNotice] = useState("");
+  const [looking, setLooking] = useState(false);
 
   const setPhaseBoth = (p: Phase) => {
     phaseRef.current = p;
@@ -83,11 +65,11 @@ export default function Scanner() {
     return () => streamRef.current?.getTracks().forEach((t) => t.stop());
   }, []);
 
-  const read = useCallback(async () => {
+  const read = useCallback(async (manual: boolean) => {
     const video = videoRef.current;
-    if (!video || busyRef.current) return;
+    if (!video || busyRef.current || !video.videoWidth) return;
     if (!bigRef.current) bigRef.current = document.createElement("canvas");
-    const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+    const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight));
     const w = Math.round(video.videoWidth * scale);
     const h = Math.round(video.videoHeight * scale);
     bigRef.current.width = w;
@@ -95,11 +77,12 @@ export default function Scanner() {
     const ctx = bigRef.current.getContext("2d");
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, w, h);
-    const imageData = bigRef.current.toDataURL("image/jpeg", 0.82);
+    const imageData = bigRef.current.toDataURL("image/jpeg", 0.85);
 
     busyRef.current = true;
-    lastCallRef.current = Date.now();
+    readsRef.current += 1;
     setPhaseBoth("reading");
+    let nextIn = FAST_MS;
     try {
       const res = await fetch("/api/solve", {
         method: "POST",
@@ -115,60 +98,60 @@ export default function Scanner() {
       };
       if (json.error === "no_key") {
         flash("AI key not connected yet.");
+        nextIn = 30000;
       } else if (json.error) {
-        flash(json.message ? `AI error: ${json.message}` : "Couldn't read that. Try again.");
+        flash(json.message ? `AI error: ${json.message}` : "Couldn't read that. Trying again…");
+        nextIn = 8000;
       } else if (json.found && json.answer) {
-        setNotice("");
-        setAnswer(json.answer);
-        setSteps(json.steps ?? []);
-        setShowSteps(false);
+        setLooking(false);
+        const sig = `${json.answer}|${json.steps?.[0] ?? ""}`;
+        if (sig === lastSigRef.current) {
+          sameCountRef.current += 1;
+        } else {
+          sameCountRef.current = 0;
+          lastSigRef.current = sig;
+          setNotice("");
+          setAnswer(json.answer);
+          setSteps(json.steps ?? []);
+          setShowSteps(false);
+        }
+        if (sameCountRef.current >= 2) nextIn = SLOW_MS;
       } else {
-        flash("No question found. Fill the frame with it and hold steady.");
+        setLooking(true);
+        if (manual) flash("No question found. Fill the screen with it and tap again.");
       }
     } catch {
       flash("No connection.");
+      nextIn = 8000;
     } finally {
+      nextAtRef.current = Date.now() + nextIn;
       busyRef.current = false;
       setPhaseBoth("scanning");
     }
   }, []);
 
-  // Watch the camera; read automatically once a question is held steady in view.
+  const running = phase === "scanning" || phase === "reading";
+
+  // Once the camera is on, look at it every few seconds and read whatever question is in view.
   useEffect(() => {
-    if (phase === "start" || phase === "starting" || phase === "error") return;
+    if (!running) return;
+    nextAtRef.current = Date.now() + 1200;
     const id = window.setInterval(() => {
       const video = videoRef.current;
       if (!video || video.readyState < 2 || !video.videoWidth) return;
-      if (busyRef.current || phaseRef.current !== "scanning") return;
-      if (!smallRef.current) smallRef.current = document.createElement("canvas");
-      const W = 96;
-      const H = Math.max(1, Math.round((W * video.videoHeight) / video.videoWidth));
-      const data = grab(video, smallRef.current, W, H);
-      if (!data) return;
-      const gray = toGray(data);
-
-      const prev = prevRef.current;
-      prevRef.current = gray;
-      if (!prev || prev.length !== gray.length) return;
-
-      const moving = meanDiff(prev, gray) > MOVE_LIMIT;
-      stableRef.current = moving ? 0 : stableRef.current + 1;
-
-      const forced = forceRef.current;
-      if (!forced && stableRef.current < STABLE_TICKS) return;
-      if (!forced && Date.now() - lastCallRef.current < COOLDOWN_MS) return;
-
-      const last = lastReadRef.current;
-      const isNew = !last || last.length !== gray.length || meanDiff(last, gray) > NEW_SCENE_LIMIT;
-      const hasText = detail(gray, W, H) > MIN_DETAIL;
-      if (!forced && (!isNew || !hasText)) return;
-
+      if (busyRef.current || document.hidden) return;
+      const manual = forceRef.current;
+      if (!manual) {
+        if (Date.now() < nextAtRef.current) return;
+        if (readsRef.current >= MAX_READS) return;
+        if (!smallRef.current) smallRef.current = document.createElement("canvas");
+        if (isBlank(video, smallRef.current)) return;
+      }
       forceRef.current = false;
-      lastReadRef.current = gray;
-      void read();
-    }, TICK_MS);
+      void read(manual);
+    }, 500);
     return () => window.clearInterval(id);
-  }, [phase, read]);
+  }, [running, read]);
 
   const openCamera = (constraints: MediaStreamConstraints, ms: number) =>
     new Promise<MediaStream>((resolve, reject) => {
@@ -238,11 +221,19 @@ export default function Scanner() {
   };
 
   const rescan = () => {
-    if (phaseRef.current === "scanning") forceRef.current = true;
+    readsRef.current = 0;
+    sameCountRef.current = 0;
+    forceRef.current = true;
   };
 
   const status =
-    phase === "reading" ? "Reading…" : phase === "scanning" ? (answer ? "" : "Hold steady on a question") : "";
+    phase === "reading"
+      ? "Reading…"
+      : looking
+        ? "Looking for a question… fill the screen with it"
+        : answer
+          ? ""
+          : "Point at a question";
 
   return (
     <main className="fixed inset-0 overflow-hidden bg-black text-white">
