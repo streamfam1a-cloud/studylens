@@ -31,6 +31,7 @@ export async function POST(request: Request) {
       answer: found ? answer : "",
       steps: found ? solution.steps.slice(0, 12) : [],
       confidence: solution.confidence,
+      seen: solution.seen,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "AI request failed";
