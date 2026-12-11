@@ -87,7 +87,8 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
   if (!apiKey) throw new Error("No AI API key is configured.");
 
   const baseUrl = (process.env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/$/, "");
-  const model = options.model?.trim() || process.env.OPENAI_MODEL?.trim() || "gpt-4o";
+  const models = options.model?.trim() ? [options.model.trim()] : process.env.OPENAI_MODEL?.trim() ? [process.env.OPENAI_MODEL.trim()] : ["o4-mini", "gpt-4o"];
+  let model = models[0];
   const hasImage = Boolean(options.imageData?.startsWith("data:image/"));
 
   const systemPrompt = [
@@ -102,6 +103,7 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
     "NEVER leave answer empty if any question text is visible. The frame may contain several questions or sub-parts: answer every fully visible one, in order, one per line, each starting with its label like (a) or Q2.",
     "Questions are university level and can be of ANY type: multiple choice, true/false, fill-in-the-blank, calculation, accounting, finance, statistics, engineering, physics, chemistry, programming, proofs, case studies, essay, discuss/explain/evaluate, short answer. Answer each type correctly and in the form it expects, like a top student would.",
     "Calculations: give the final numerical answers with units plus the key formula and numbers used, compactly (e.g. CV = EV - AC = -100M; CPI = 0.8). Multiple choice / true-false: letter or value plus the option text. Essay, discuss, explain, evaluate questions: a direct structured answer of the key points, about 80 to 150 words, as bullet lines starting with a dash. Programming: the code or result. Do not restate the question.",
+    "Accuracy matters more than speed: work every calculation through carefully (for project networks do a full forward and backward pass; for finance/accounting recompute totals) and double-check before giving the final answer.",
     "Return only JSON matching this TypeScript type:",
     '{ answer: string; explanation: string; steps: string[]; detectedType: "multiple-choice"|"short-answer"|"worked"|"drawing"; choices: string[]; diagramPoints: {x:number;y:number;label?:string}[]; seen:string; confidence:number; warnings:string[]; sources:{title:string;url:string;publisher?:string}[] }',
   ].join("\n");
@@ -117,44 +119,47 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
       ]
     : userText;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 45_000);
-
-  let response: Response;
-  try {
-    response = await fetch(`${baseUrl}/chat/completions`, {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.1,
-        max_tokens: 1500,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userContent },
-        ],
-      }),
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-
-  if (!response.ok) {
-    const errorText = await response.text().catch(() => "");
-    let message = `AI service returned ${response.status}`;
+  let response: Response | null = null;
+  let lastError = "AI request failed";
+  for (const m of models) {
+    model = m;
+    const reasoning = /^o\d/.test(m);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), reasoning ? 38_000 : 18_000);
     try {
-      const errorJson = JSON.parse(errorText) as { error?: { message?: string } };
-      if (errorJson.error?.message) message = errorJson.error.message;
-    } catch {
-      if (errorText) message += `: ${errorText.slice(0, 180)}`;
+      const res = await fetch(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        signal: controller.signal,
+        headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: m,
+          ...(reasoning ? { max_completion_tokens: 12000, reasoning_effort: "medium" } : { temperature: 0.1, max_tokens: 1500 }),
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userContent },
+          ],
+        }),
+      });
+      if (res.ok) {
+        response = res;
+        break;
+      }
+      const errorText = await res.text().catch(() => "");
+      lastError = `AI service returned ${res.status}`;
+      try {
+        const errorJson = JSON.parse(errorText) as { error?: { message?: string } };
+        if (errorJson.error?.message) lastError = errorJson.error.message;
+      } catch {
+        if (errorText) lastError += `: ${errorText.slice(0, 180)}`;
+      }
+    } catch (e) {
+      lastError = e instanceof Error && e.name === "AbortError" ? "AI took too long" : e instanceof Error ? e.message : lastError;
+    } finally {
+      clearTimeout(timer);
     }
-    throw new Error(message);
   }
+  if (!response) throw new Error(lastError);
 
   const data = (await response.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
