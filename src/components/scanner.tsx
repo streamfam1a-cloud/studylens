@@ -2,6 +2,83 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+type Tbl = { title: string; headers: string[]; rows: string[][] };
+type Dgm = {
+  title: string;
+  nodes: { id: string; label: string; x: number; y: number }[];
+  edges: { from: string; to: string; label?: string }[];
+  highlight: string[];
+};
+
+function DiagramView({ d }: { d: Dgm }) {
+  const W = 100;
+  const H = 60;
+  const byId = new Map(d.nodes.map((n) => [n.id, n]));
+  const hi = new Set(d.highlight);
+  const bw = 11;
+  const bh = 6;
+  return (
+    <svg viewBox={`-4 -4 ${W + 8} ${H + 8}`} className="w-full rounded-xl bg-white/5">
+      <defs>
+        <marker id="ah" markerWidth="5" markerHeight="5" refX="4.5" refY="2.5" orient="auto">
+          <path d="M0,0 L5,2.5 L0,5 z" fill="#94a3b8" />
+        </marker>
+        <marker id="ahc" markerWidth="5" markerHeight="5" refX="4.5" refY="2.5" orient="auto">
+          <path d="M0,0 L5,2.5 L0,5 z" fill="#f87171" />
+        </marker>
+      </defs>
+      {d.edges.map((e, i) => {
+        const a = byId.get(e.from);
+        const b = byId.get(e.to);
+        if (!a || !b) return null;
+        const crit = hi.has(e.from) && hi.has(e.to);
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const k = Math.min(bw / 2 / Math.abs(dx || 1e-6), bh / 2 / Math.abs(dy || 1e-6));
+        const ox = dx * k;
+        const oy = dy * k;
+        return (
+          <g key={i}>
+            <line
+              x1={a.x + ox}
+              y1={a.y + oy}
+              x2={b.x - ox}
+              y2={b.y - oy}
+              stroke={crit ? "#f87171" : "#94a3b8"}
+              strokeWidth={crit ? 0.9 : 0.5}
+              markerEnd={`url(#${crit ? "ahc" : "ah"})`}
+            />
+            {e.label && (
+              <text x={(a.x + b.x) / 2} y={(a.y + b.y) / 2 - 0.8} fontSize="2.6" fill="#cbd5e1" textAnchor="middle">
+                {e.label}
+              </text>
+            )}
+            <title>{`${e.from} to ${e.to} ${len}`}</title>
+          </g>
+        );
+      })}
+      {d.nodes.map((n) => (
+        <g key={n.id}>
+          <rect
+            x={n.x - bw / 2}
+            y={n.y - bh / 2}
+            width={bw}
+            height={bh}
+            rx="1.2"
+            fill={hi.has(n.id) ? "#7f1d1d" : "#0f172a"}
+            stroke={hi.has(n.id) ? "#f87171" : "#22d3ee"}
+            strokeWidth="0.5"
+          />
+          <text x={n.x} y={n.y + 0.9} fontSize="2.8" fill="#fff" textAnchor="middle">
+            {n.label}
+          </text>
+        </g>
+      ))}
+    </svg>
+  );
+}
+
 type Phase = "start" | "starting" | "scanning" | "reading" | "error";
 
 const FAST_MS = 3500; // how often it looks while you are pointing at something
@@ -45,6 +122,13 @@ export default function Scanner() {
   const [answer, setAnswer] = useState("");
   const [steps, setSteps] = useState<string[]>([]);
   const [showSteps, setShowSteps] = useState(false);
+  const [formulas, setFormulas] = useState<string[]>([]);
+  const [tables, setTables] = useState<Tbl[]>([]);
+  const [diagram, setDiagram] = useState<Dgm | null>(null);
+  const showRef = useRef(false);
+  useEffect(() => {
+    showRef.current = showSteps;
+  }, [showSteps]);
   const [notice, setNotice] = useState("");
   const [looking, setLooking] = useState(false);
   const [seen, setSeen] = useState("");
@@ -95,6 +179,9 @@ export default function Scanner() {
         found?: boolean;
         answer?: string;
         steps?: string[];
+        formulas?: string[];
+        tables?: Tbl[];
+        diagram?: Dgm | null;
         seen?: string;
         label?: string;
         error?: string;
@@ -118,6 +205,9 @@ export default function Scanner() {
           setAnswer(json.answer);
           setLabel(json.label ?? "");
           setSteps(json.steps ?? []);
+          setFormulas(json.formulas ?? []);
+          setTables(json.tables ?? []);
+          setDiagram(json.diagram ?? null);
           setShowSteps(false);
         }
         if (sameCountRef.current >= 2) nextIn = SLOW_MS;
@@ -145,7 +235,7 @@ export default function Scanner() {
     const id = window.setInterval(() => {
       const video = videoRef.current;
       if (!video || video.readyState < 2 || !video.videoWidth) return;
-      if (busyRef.current || document.hidden) return;
+      if (busyRef.current || document.hidden || showRef.current) return;
       const manual = forceRef.current;
       if (!manual) {
         if (Date.now() < nextAtRef.current) return;
@@ -276,25 +366,94 @@ export default function Scanner() {
           {(status || notice) && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))]">
               <span className="rounded-full bg-black/60 px-4 py-1.5 text-sm backdrop-blur">{notice || status}</span>
-              <span className="ml-2 self-center text-[10px] text-white/50">v8</span>
+              <span className="ml-2 self-center text-[10px] text-white/50">v9</span>
             </div>
           )}
           {answer && (
-            <div
-              className="absolute inset-x-0 bottom-0 z-10 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
-              onClick={() => steps.length && setShowSteps((v) => !v)}
-            >
+            <div className="absolute inset-x-0 bottom-0 z-10 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
               <div className="rounded-3xl bg-black/85 p-5 shadow-2xl backdrop-blur">
                 {label && <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-white/60">Answer for {label}</p>}
-                <p className="max-h-[45vh] overflow-y-auto whitespace-pre-line text-xl font-bold leading-snug text-cyan-300 [overflow-wrap:anywhere]">{answer}</p>
-                {showSteps && (
-                  <ol className="mt-3 max-h-[35vh] list-decimal space-y-1 overflow-y-auto pl-5 text-sm text-slate-200">
-                    {steps.map((s, i) => (
-                      <li key={i}>{s}</li>
-                    ))}
-                  </ol>
+                <p className="max-h-[38vh] overflow-y-auto whitespace-pre-line text-xl font-bold leading-snug text-cyan-300 [overflow-wrap:anywhere]">{answer}</p>
+                {(steps.length > 0 || formulas.length > 0 || tables.length > 0 || diagram) && (
+                  <button
+                    onClick={() => setShowSteps(true)}
+                    className="mt-3 w-full rounded-xl bg-white/15 py-2.5 text-sm font-semibold"
+                  >
+                    Show working, formulas{tables.length ? ", tables" : ""}{diagram ? " and diagram" : ""}
+                  </button>
                 )}
               </div>
+            </div>
+          )}
+          {showSteps && (
+            <div className="absolute inset-0 z-30 overflow-y-auto bg-black px-4 pb-24 pt-[max(1rem,env(safe-area-inset-top))]">
+              <div className="sticky top-0 z-10 -mx-4 mb-3 flex items-center justify-between bg-black px-4 py-2">
+                <span className="text-sm font-semibold text-white/70">{label ? `Working for ${label}` : "Working"}</span>
+                <button onClick={() => setShowSteps(false)} className="rounded-full bg-cyan-500 px-5 py-2 text-sm font-bold text-black">
+                  Close
+                </button>
+              </div>
+              <p className="mb-4 whitespace-pre-line text-lg font-bold text-cyan-300">{answer}</p>
+              {formulas.length > 0 && (
+                <section className="mb-5">
+                  <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/50">Formulas</h2>
+                  <ul className="space-y-1 rounded-xl bg-white/5 p-3 font-mono text-sm text-amber-200">
+                    {formulas.map((f, i) => (
+                      <li key={i}>{f}</li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {steps.length > 0 && (
+                <section className="mb-5">
+                  <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/50">Step by step</h2>
+                  <ol className="list-decimal space-y-2 pl-5 text-sm leading-relaxed text-slate-100">
+                    {steps.map((st, i) => (
+                      <li key={i} className="[overflow-wrap:anywhere]">
+                        {st}
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              )}
+              {tables.map((t, ti) => (
+                <section key={ti} className="mb-5">
+                  {t.title && <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/50">{t.title}</h2>}
+                  <div className="overflow-x-auto rounded-xl border border-white/15">
+                    <table className="w-full border-collapse text-center text-xs">
+                      {t.headers.length > 0 && (
+                        <thead className="bg-white/10">
+                          <tr>
+                            {t.headers.map((h, i) => (
+                              <th key={i} className="border-b border-white/15 px-2 py-1.5 font-semibold">
+                                {h}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                      )}
+                      <tbody>
+                        {t.rows.map((r, ri) => (
+                          <tr key={ri} className="border-t border-white/10">
+                            {r.map((c, ci) => (
+                              <td key={ci} className="px-2 py-1.5">
+                                {c}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              ))}
+              {diagram && (
+                <section className="mb-5">
+                  <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/50">{diagram.title || "Diagram"}</h2>
+                  <DiagramView d={diagram} />
+                  {diagram.highlight.length > 0 && <p className="mt-1 text-xs text-red-300">Red = critical path</p>}
+                </section>
+              )}
             </div>
           )}
         </>
