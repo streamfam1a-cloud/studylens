@@ -81,6 +81,7 @@ interface AiJsonShape {
   warnings?: unknown;
   sources?: unknown;
   seen?: unknown;
+  cutOff?: unknown;
   label?: unknown;
 }
 
@@ -173,7 +174,7 @@ async function locatePointer(apiKey: string, baseUrl: string, imageData: string)
   }
 }
 
-export async function callStudyAi(options: CallAiOptions): Promise<StudySolution & { seen: string; label: string; formulas: string[]; tables: Table[]; diagram: Diagram | null }> {
+export async function callStudyAi(options: CallAiOptions): Promise<StudySolution & { seen: string; label: string; formulas: string[]; tables: Table[]; diagram: Diagram | null; cutOff: boolean }> {
   const apiKey = options.apiKey?.trim() || process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) throw new Error("No AI API key is configured.");
 
@@ -193,9 +194,9 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
     "MATCHING / CROSS-CONNECT questions (items listed on one side, shuffled answers on the other, connect each item to its answer): the answer field lists every pair, one per line, as item to answer (e.g. 1 -> C: Initiating). Also draw a diagram with the items as nodes in a LEFT column (x=18) and the answers as nodes in a RIGHT column (x=82), y evenly spaced from 6 to 54, and one edge from each item to its matching answer, so the connecting lines are drawn. Put the item or answer text in the node label (short, max 40 chars). Add a table with the columns Item and Matching answer.",
     "Diagram format: nodes on a grid where x is 0-100 (left to right) and y is 0-60 (top to bottom), laid out so arrows do not cross nodes; every edge connects two node ids. Keep node labels short (e.g. '01 | 4wk').",
     "The answer field is the compact FINAL answer for the main question: one line per sub-part starting with its letter, final numbers with units, no working. For essays give 3 to 6 short key points. Never leave answer empty if any question is visible. Only if there is truly no question text anywhere, set answer to an empty string.",
-    "Set label ONLY from a question number or heading that is actually printed and visible in the frame (e.g. Question 2). If the heading is not visible, do NOT guess a number: label it by topic, e.g. Project network question. Set seen to a short transcription (max 20 words) of the question text you read.",
+    "Set label ONLY from a question number or heading that is actually printed and visible in the frame (e.g. Question 2). If the heading is not visible, do NOT guess a number: label it by topic, e.g. Project network question. Set cutOff to true ONLY if the question text, answer options or a table is visibly cut off by the edge of the picture (a line or table runs off the frame, or the heading/last option is missing); otherwise false. Set seen to a short transcription (max 20 words) of the question text you read.",
     "Return only JSON, with the working fields written first and answer last, matching this type:",
-    '{ label: string; seen: string; formulas: string[]; steps: string[]; tables: {title:string; headers:string[]; rows:string[][]}[]; diagram: null | {title:string; nodes:{id:string;label:string;x:number;y:number}[]; edges:{from:string;to:string;label?:string}[]; highlight:string[]}; answer: string; detectedType: "multiple-choice"|"short-answer"|"worked"|"drawing"; confidence: number }',
+    '{ label: string; seen: string; cutOff: boolean; formulas: string[]; steps: string[]; tables: {title:string; headers:string[]; rows:string[][]}[]; diagram: null | {title:string; nodes:{id:string;label:string;x:number;y:number}[]; edges:{from:string;to:string;label?:string}[]; highlight:string[]}; answer: string; detectedType: "multiple-choice"|"short-answer"|"worked"|"drawing"; confidence: number }',
   ].join("\n");
 
   const choiceText = options.choices?.length ? `\nProvided choices:\n${options.choices.map((choice) => `- ${choice}`).join("\n")}` : "";
@@ -286,6 +287,7 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
     sources: normalizeSources(json.sources),
     confidence,
     seen: asString(json.seen).slice(0, 160),
+    cutOff: json.cutOff === true,
     label: asString(json.label).slice(0, 40),
     formulas: asStringArray(json.formulas).slice(0, 20),
     tables: normalizeTables(json.tables),
