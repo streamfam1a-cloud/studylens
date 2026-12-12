@@ -444,18 +444,30 @@ export default function Scanner() {
         return;
       }
       const cur = streamRef.current?.getVideoTracks()[0]?.getSettings().deviceId;
-      const idx = devs.findIndex((d) => d.deviceId === cur);
-      const next = devs[(idx + 1) % devs.length];
-      const stream = await openCamera(
-        { video: { deviceId: { exact: next.deviceId }, width: { ideal: 2560 }, height: { ideal: 1440 } }, audio: false },
-        12000,
-      );
-      await attachStream(stream);
-      blackTicksRef.current = 0;
-      setBlack(false);
+      const idx = Math.max(0, devs.findIndex((d) => d.deviceId === cur));
+      // Many phones cannot open a second camera while the first is still open, so release it first.
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      const order = devs.map((_, k) => devs[(idx + 1 + k) % devs.length]); // next cameras first, original camera last
+      for (const d of order) {
+        for (const size of [{ width: { ideal: 2560 }, height: { ideal: 1440 } }, {}]) {
+          try {
+            const stream = await openCamera({ video: { deviceId: { exact: d.deviceId }, ...size }, audio: false }, 12000);
+            await attachStream(stream);
+            blackTicksRef.current = 0;
+            setBlack(false);
+            setNotice(d.label ? "Camera: " + d.label : "Camera switched");
+            window.setTimeout(() => setNotice(""), 3500);
+            return;
+          } catch {
+            /* try the next option */
+          }
+        }
+      }
+      setNotice("Couldn't open any camera. Close the app fully and reopen it.");
+      window.setTimeout(() => setNotice(""), 4500);
     } catch {
-      setNotice("Couldn't switch camera. Try closing other apps using the camera.");
-      window.setTimeout(() => setNotice(""), 3500);
+      setNotice("Couldn't switch camera. Close the app fully and reopen it.");
+      window.setTimeout(() => setNotice(""), 4500);
     }
   };
 
@@ -572,7 +584,7 @@ export default function Scanner() {
           {(status || notice) && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))]">
               <span className="rounded-full bg-black/60 px-4 py-1.5 text-sm backdrop-blur">{notice || status}</span>
-              <span className="ml-2 self-center text-[10px] text-white/50">v16</span>
+              <span className="ml-2 self-center text-[10px] text-white/50">v17</span>
             </div>
           )}
           {answer && (
