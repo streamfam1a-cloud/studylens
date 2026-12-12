@@ -181,6 +181,8 @@ export default function Scanner() {
   const [history, setHistory] = useState<Saved[]>([]);
   const [showHist, setShowHist] = useState(false);
   const [black, setBlack] = useState(false);
+  const [zoomCaps, setZoomCaps] = useState<{ min: number; max: number; step: number; value: number } | null>(null);
+  const [focusNote, setFocusNote] = useState("");
   const blackTicksRef = useRef(0);
   useEffect(() => {
     showRef.current = showSteps || showHist;
@@ -393,11 +395,44 @@ export default function Scanner() {
     streamRef.current = stream;
     video.srcObject = stream;
     void video.play().catch(() => undefined);
+    // Ask the camera for continuous auto focus and exposure, and find out whether it can zoom.
+    try {
+      const track = stream.getVideoTracks()[0];
+      const caps = (track?.getCapabilities?.() ?? {}) as Record<string, unknown>;
+      const adv: Record<string, unknown>[] = [];
+      const fm = caps.focusMode as string[] | undefined;
+      if (fm?.includes("continuous")) adv.push({ focusMode: "continuous" });
+      const em = caps.exposureMode as string[] | undefined;
+      if (em?.includes("continuous")) adv.push({ exposureMode: "continuous" });
+      if (adv.length) {
+        await track.applyConstraints({ advanced: adv } as unknown as MediaTrackConstraints).catch(() => undefined);
+      }
+      setFocusNote(fm?.includes("continuous") ? "Auto focus on" : "");
+      const z = caps.zoom as { min: number; max: number; step?: number } | undefined;
+      if (z && typeof z.max === "number" && z.max > z.min) {
+        // Start fully zoomed out (widest view) so the whole question fits in the picture.
+        await track.applyConstraints({ advanced: [{ zoom: z.min }] } as unknown as MediaTrackConstraints).catch(() => undefined);
+        setZoomCaps({ min: z.min, max: z.max, step: z.step || 0.1, value: z.min });
+      } else {
+        setZoomCaps(null);
+      }
+    } catch {
+      setZoomCaps(null);
+    }
     for (let i = 0; i < 20; i++) {
       if (video.readyState >= 2 && video.videoWidth > 0) return true;
       await new Promise((r) => setTimeout(r, 200));
     }
     return false;
+  };
+
+  const setZoom = (v: number) => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track) return;
+    void track
+      .applyConstraints({ advanced: [{ zoom: v }] } as unknown as MediaTrackConstraints)
+      .catch(() => undefined);
+    setZoomCaps((c) => (c ? { ...c, value: v } : c));
   };
 
   const switchCamera = async () => {
@@ -412,7 +447,7 @@ export default function Scanner() {
       const idx = devs.findIndex((d) => d.deviceId === cur);
       const next = devs[(idx + 1) % devs.length];
       const stream = await openCamera(
-        { video: { deviceId: { exact: next.deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
+        { video: { deviceId: { exact: next.deviceId }, width: { ideal: 2560 }, height: { ideal: 1440 } }, audio: false },
         12000,
       );
       await attachStream(stream);
@@ -434,7 +469,7 @@ export default function Scanner() {
     }
     try {
       const attempts: MediaStreamConstraints[] = [
-        { video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
+        { video: { facingMode: { ideal: "environment" }, width: { ideal: 2560 }, height: { ideal: 1440 } }, audio: false },
         { video: true, audio: false },
         { video: { facingMode: "user" }, audio: false },
       ];
@@ -510,7 +545,7 @@ export default function Scanner() {
         muted
         autoPlay
         onClick={rescan}
-        className="absolute inset-0 h-full w-full object-cover"
+        className="absolute inset-0 h-full w-full object-contain"
       />
 
       {(phase === "start" || phase === "starting" || phase === "error") && (
@@ -537,7 +572,7 @@ export default function Scanner() {
           {(status || notice) && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))]">
               <span className="rounded-full bg-black/60 px-4 py-1.5 text-sm backdrop-blur">{notice || status}</span>
-              <span className="ml-2 self-center text-[10px] text-white/50">v15</span>
+              <span className="ml-2 self-center text-[10px] text-white/50">v16</span>
             </div>
           )}
           {answer && (
@@ -568,6 +603,26 @@ export default function Scanner() {
             >
               Switch camera
             </button>
+          )}
+          {zoomCaps && !showHist && !showSteps && (
+            <label className="absolute left-3 top-[calc(max(1rem,env(safe-area-inset-top))+5.2rem)] z-20 flex w-44 items-center gap-2 rounded-full bg-black/60 px-3 py-1.5 text-xs font-semibold backdrop-blur">
+              Zoom
+              <input
+                type="range"
+                min={zoomCaps.min}
+                max={zoomCaps.max}
+                step={zoomCaps.step}
+                value={zoomCaps.value}
+                onChange={(e) => setZoom(Number(e.target.value))}
+                className="w-full"
+                aria-label="Camera zoom"
+              />
+            </label>
+          )}
+          {focusNote && !showHist && !showSteps && (
+            <span className="absolute right-3 top-[calc(max(1rem,env(safe-area-inset-top))+5.2rem)] z-20 rounded-full bg-black/60 px-3 py-1 text-xs backdrop-blur">
+              {focusNote}
+            </span>
           )}
           {history.length > 0 && !showHist && !showSteps && (
             <button
