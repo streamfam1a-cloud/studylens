@@ -183,12 +183,31 @@ export default function Scanner() {
   const [black, setBlack] = useState(false);
   const [zoomCaps, setZoomCaps] = useState<{ min: number; max: number; step: number; value: number } | null>(null);
   const [focusNote, setFocusNote] = useState("");
+  const [shape, setShape] = useState<"auto" | "16:9" | "4:3">("auto");
+  const [effShape, setEffShape] = useState<"16:9" | "4:3">("16:9");
+  const shapeRef = useRef<"auto" | "16:9" | "4:3">("auto");
+  const effShapeRef = useRef<"16:9" | "4:3">("16:9");
+  const cutNoteAtRef = useRef(0);
+  const applyShapeRef = useRef<((sh: "16:9" | "4:3") => Promise<void>) | null>(null);
   const blackTicksRef = useRef(0);
   useEffect(() => {
     showRef.current = showSteps || showHist;
   }, [showSteps, showHist]);
   useEffect(() => {
-    const id = window.setTimeout(() => setHistory(loadHistory()), 0);
+    const id = window.setTimeout(() => {
+      setHistory(loadHistory());
+      try {
+        const v = localStorage.getItem("sl-shape");
+        if (v === "16:9" || v === "4:3" || v === "auto") {
+          shapeRef.current = v;
+          setShape(v);
+          effShapeRef.current = v === "4:3" ? "4:3" : "16:9";
+          setEffShape(effShapeRef.current);
+        }
+      } catch {
+        /* ignore */
+      }
+    }, 0);
     return () => window.clearTimeout(id);
   }, []);
   const [notice, setNotice] = useState("");
@@ -256,9 +275,19 @@ export default function Scanner() {
         diagram?: Dgm | null;
         seen?: string;
         label?: string;
+        cutOff?: boolean;
         error?: string;
         message?: string;
       };
+      if (json.cutOff && Date.now() - cutNoteAtRef.current > 25000) {
+        cutNoteAtRef.current = Date.now();
+        if (shapeRef.current === "auto" && effShapeRef.current === "16:9") {
+          flash("Part of the question was cut off. Switched to a taller picture.");
+          void applyShapeRef.current?.("4:3");
+        } else {
+          flash("Part of the question is cut off. Move the phone back or scroll the exam.");
+        }
+      }
       if (json.error === "no_key") {
         flash("AI key not connected yet.");
         nextIn = 30000;
@@ -435,6 +464,48 @@ export default function Scanner() {
     setZoomCaps((c) => (c ? { ...c, value: v } : c));
   };
 
+  const sizeFor = (sh: "16:9" | "4:3") => (sh === "4:3" ? { width: { ideal: 2560 }, height: { ideal: 1920 } } : { width: { ideal: 2560 }, height: { ideal: 1440 } });
+  // Re-open the same camera with a different picture shape (4:3 uses the whole sensor, so more of the scene fits).
+  const applyShape = async (sh: "16:9" | "4:3") => {
+    effShapeRef.current = sh;
+    setEffShape(sh);
+    const track = streamRef.current?.getVideoTracks()[0];
+    const id = track?.getSettings().deviceId;
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    const cams: MediaStreamConstraints[] = [
+      { video: { ...(id ? { deviceId: { exact: id } } : { facingMode: { ideal: "environment" } }), ...sizeFor(sh) }, audio: false },
+      { video: id ? { deviceId: { exact: id } } : true, audio: false },
+    ];
+    for (const c of cams) {
+      try {
+        const stream = await openCamera(c, 12000);
+        await attachStream(stream);
+        blackTicksRef.current = 0;
+        setBlack(false);
+        return;
+      } catch {
+        /* try next */
+      }
+    }
+    setNotice("Couldn't change the picture shape. Close the app fully and reopen it.");
+  };
+  const chooseShape = (v: "auto" | "16:9" | "4:3") => {
+    shapeRef.current = v;
+    setShape(v);
+    try {
+      localStorage.setItem("sl-shape", v);
+    } catch {
+      /* ignore */
+    }
+    const eff = v === "4:3" ? "4:3" : "16:9";
+    if (eff !== effShapeRef.current) void applyShape(eff);
+    else effShapeRef.current = eff;
+  };
+  useEffect(() => {
+    applyShapeRef.current = applyShape;
+  });
+  const cycleShape = () => chooseShape(shape === "auto" ? "16:9" : shape === "16:9" ? "4:3" : "auto");
+
   const switchCamera = async () => {
     try {
       const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
@@ -447,9 +518,11 @@ export default function Scanner() {
       const idx = Math.max(0, devs.findIndex((d) => d.deviceId === cur));
       // Many phones cannot open a second camera while the first is still open, so release it first.
       streamRef.current?.getTracks().forEach((t) => t.stop());
-      const order = devs.map((_, k) => devs[(idx + 1 + k) % devs.length]); // next cameras first, original camera last
+      const curDev = devs[idx];
+      const curFront = /front|user/i.test(curDev?.label ?? "");
+      const order = devs.map((_, k) => devs[(idx + 1 + k) % devs.length]).filter((d) => curFront || d === curDev || !/front|user/i.test(d.label)); // back cameras only, original last
       for (const d of order) {
-        for (const size of [{ width: { ideal: 2560 }, height: { ideal: 1440 } }, {}]) {
+        for (const size of [sizeFor(effShapeRef.current), {}]) {
           try {
             const stream = await openCamera({ video: { deviceId: { exact: d.deviceId }, ...size }, audio: false }, 12000);
             await attachStream(stream);
@@ -481,7 +554,7 @@ export default function Scanner() {
     }
     try {
       const attempts: MediaStreamConstraints[] = [
-        { video: { facingMode: { ideal: "environment" }, width: { ideal: 2560 }, height: { ideal: 1440 } }, audio: false },
+        { video: { facingMode: { ideal: "environment" }, ...sizeFor(effShapeRef.current) }, audio: false },
         { video: true, audio: false },
         { video: { facingMode: "user" }, audio: false },
       ];
@@ -584,7 +657,7 @@ export default function Scanner() {
           {(status || notice) && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))]">
               <span className="rounded-full bg-black/60 px-4 py-1.5 text-sm backdrop-blur">{notice || status}</span>
-              <span className="ml-2 self-center text-[10px] text-white/50">v17</span>
+              <span className="ml-2 self-center text-[10px] text-white/50">v18</span>
             </div>
           )}
           {answer && (
@@ -614,6 +687,14 @@ export default function Scanner() {
               className="absolute left-3 top-[calc(max(1rem,env(safe-area-inset-top))+2.6rem)] z-20 rounded-full bg-black/60 px-4 py-1.5 text-sm font-semibold backdrop-blur"
             >
               Switch camera
+            </button>
+          )}
+          {!showHist && !showSteps && (
+            <button
+              onClick={cycleShape}
+              className="absolute left-3 top-[calc(max(1rem,env(safe-area-inset-top))+7.8rem)] z-20 rounded-full bg-black/60 px-4 py-1.5 text-sm font-semibold backdrop-blur"
+            >
+              Shape: {shape === "auto" ? `Auto (${effShape})` : shape}
             </button>
           )}
           {zoomCaps && !showHist && !showSteps && (
