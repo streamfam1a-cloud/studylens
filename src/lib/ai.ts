@@ -138,6 +138,41 @@ export function isAiConfigured(userKey?: string): boolean {
   return Boolean(userKey?.trim() || process.env.OPENAI_API_KEY?.trim());
 }
 
+async function locatePointer(apiKey: string, baseUrl: string, imageData: string): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9_000);
+  try {
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      signal: controller.signal,
+      headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: "gpt-4.1",
+        temperature: 0,
+        max_tokens: 250,
+        response_format: { type: "json_object" },
+        messages: [
+          {
+            role: "system",
+            content:
+              'You look at a photo of an exam screen. Find any mouse cursor/arrow, hand or finger, pen, red circle, underline, highlight or other mark that points at or surrounds ONE particular question. Return only JSON: {"found": boolean, "label": string, "text": string, "where": string}. label = the main question number or heading that the pointer/circle is on or next to (e.g. "Question 3"), text = the first 15 words of that question, where = short description of where the pointer is. If you cannot see any pointer or mark, found=false. Do not guess.',
+          },
+          { role: "user", content: [{ type: "text", text: "Where is the pointer or circle?" }, { type: "image_url", image_url: { url: imageData, detail: "high" } }] },
+        ],
+      }),
+    });
+    if (!res.ok) return "";
+    const j = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    const o = JSON.parse(j.choices?.[0]?.message?.content ?? "{}") as { found?: boolean; label?: string; text?: string; where?: string };
+    if (!o.found) return "";
+    return `POINTER FOUND by a first pass: ${o.where ?? "a pointer/circle"} is on ${o.label ?? "a question"}: "${(o.text ?? "").slice(0, 120)}". You MUST answer THAT main question (with all its sub-parts) and no other, even if another question is nearer the centre or lower on the screen.`;
+  } catch {
+    return "";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function callStudyAi(options: CallAiOptions): Promise<StudySolution & { seen: string; label: string; formulas: string[]; tables: Table[]; diagram: Diagram | null }> {
   const apiKey = options.apiKey?.trim() || process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) throw new Error("No AI API key is configured.");
@@ -165,7 +200,8 @@ export async function callStudyAi(options: CallAiOptions): Promise<StudySolution
 
   const choiceText = options.choices?.length ? `\nProvided choices:\n${options.choices.map((choice) => `- ${choice}`).join("\n")}` : "";
   const typeText = options.questionType && options.questionType !== "auto" ? `\nRequested question type: ${options.questionType}` : "";
-  const userText = `Question/OCR text:\n${options.prompt || "(no text provided; inspect the image)"}${typeText}${choiceText}`;
+  const pointerHint = hasImage && options.imageData ? await locatePointer(apiKey, baseUrl, options.imageData) : "";
+  const userText = `${pointerHint ? pointerHint + "\n" : ""}Question/OCR text:\n${options.prompt || "(no text provided; inspect the image)"}${typeText}${choiceText}`;
 
   const userContent = hasImage
     ? [
