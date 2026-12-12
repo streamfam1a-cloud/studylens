@@ -40,6 +40,7 @@ export async function POST(request: Request) {
       confidence: solution.confidence,
       seen: solution.seen,
       label: solution.label,
+      cutOff: solution.cutOff,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "AI request failed";
